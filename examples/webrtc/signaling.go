@@ -20,9 +20,10 @@ import (
 
 // signalMsg is the JSON message exchanged over the WebSocket signaling
 // channel. offer/answer/candidate messages are relayed to the peer named in
-// To; welcome/peers messages are produced by the hub itself.
+// To; welcome/peers messages are produced by the hub itself; error messages
+// are sent back to a peer whose To target does not exist.
 type signalMsg struct {
-	Type   string   `json:"type"` // welcome | peers | offer | answer | candidate
+	Type   string   `json:"type"` // welcome | peers | offer | answer | candidate | error
 	ID     string   `json:"id,omitempty"`
 	From   string   `json:"from,omitempty"`
 	To     string   `json:"to,omitempty"`
@@ -32,6 +33,9 @@ type signalMsg struct {
 	// Candidate carries a serialized ICECandidateInit (candidate,
 	// sdpMid, sdpMLineIndex, usernameFragment).
 	Candidate json.RawMessage `json:"candidate,omitempty"`
+
+	// Error is a human-readable description attached to error messages.
+	Error string `json:"error,omitempty"`
 
 	// ICEServers is attached to the welcome message so the browser client
 	// builds its RTCPeerConnection with the TURN/STUN endpoints the server
@@ -117,6 +121,9 @@ func (h *hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			target := h.get(msg.To)
 			if target == nil {
 				log.Printf("signaling: peer %s: unknown target %q", p.id, msg.To)
+				// Tell the sender why nothing happened instead of
+				// dropping the message silently.
+				_ = p.writeJSON(signalMsg{Type: "error", Error: "unknown peer " + msg.To})
 				continue
 			}
 			if err := target.writeJSON(msg); err != nil {
@@ -170,6 +177,9 @@ func (h *hub) ServeServerHTTP(w server.ResponseWriter, r *server.Request) {
 		case "offer", "answer", "candidate":
 			target := h.get(msg.To)
 			if target == nil {
+				// Tell the sender why nothing happened instead of
+				// dropping the message silently.
+				_ = p.writeJSON(signalMsg{Type: "error", Error: "unknown peer " + msg.To})
 				continue
 			}
 			if err := target.writeJSON(msg); err != nil {
