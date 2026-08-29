@@ -14,7 +14,7 @@ import (
 	"github.com/malivvan/netmux"
 	"github.com/malivvan/quic"
 	"github.com/malivvan/quic/http3"
-	"github.com/malivvan/server/autocert"
+	"github.com/malivvan/server/autoacme"
 	"github.com/malivvan/server/fingerprint"
 	"github.com/malivvan/tls"
 	"github.com/pion/turn/v5"
@@ -36,19 +36,18 @@ type Server struct {
 	// WebTransport request. A nil handler answers with 501.
 	Handler Handler
 
-	// TLSConfig configures TLS for the TCP (h1/h2/wss) and QUIC (h3)
-	// listeners. If nil, certificates are provisioned from AutoCert when
+	// TLS configures TLS for the TCP (h1/h2/wss) and QUIC (h3)
+	// listeners. If nil, certificates are provisioned from ACME when
 	// set, otherwise ephemeral self-signed certificates are generated per
 	// SNI host.
-	TLSConfig *tls.Config
+	TLS *tls.Config
 
-	// AutoCert, when set and TLSConfig is nil, provisions TLS certificates
-	// automatically via golang.org/x/crypto/acme/autocert (e.g. Let's
-	// Encrypt) for the SNI hosts the manager is configured with (HostPolicy
-	// and Cache). The caller configures the Manager and is responsible for
-	// serving the ACME http-01 challenges on port 80 via
-	// autocert.Manager.HTTPHandler.
-	AutoCert *autocert.Manager
+	// ACME, when set and TLS is nil, provisions TLS certificates
+	// automatically via autoacme (e.g. Let's Encrypt) for the SNI hosts
+	// the manager is configured with (HostPolicy and Store). Certificates
+	// are obtained and renewed using the "tls-alpn-01" challenge type, so
+	// no HTTP-01 endpoint on port 80 is required.
+	ACME *autoacme.Manager
 
 	// Listener is the TCP listener for HTTP/1, HTTP/2, WebSocket and
 	// TURN/STUN over TCP. If nil, ListenAndServe binds Addr via the reuse
@@ -86,11 +85,11 @@ type Server struct {
 	// the connection.
 	Local bool
 
-	// SniffDevice, when non-empty, enables passive TCP/IP fingerprinting:
+	// Device, when non-empty, enables passive TCP/IP fingerprinting:
 	// packets destined for the TLS port are captured on the named network
 	// interface (e.g. "eth0") and their IP/TCP fingerprints are attached to
 	// matching requests as Request.Fingerprint.TCPIP.
-	SniffDevice string
+	Device string
 
 	// tcpFingerprints stores captured TCP/IP fingerprints keyed by
 	// "sourceIP:sourcePort" (see fingerprint.SniffTCP).
@@ -132,7 +131,7 @@ func NewServer(addr string) *Server {
 }
 
 // TCPFingerprints returns the map of captured TCP/IP fingerprints, keyed by
-// "sourceIP:sourcePort". It is populated when SniffDevice is set.
+// "sourceIP:sourcePort". It is populated when Device is set.
 func (srv *Server) TCPFingerprints() *sync.Map {
 	return &srv.tcpFingerprints
 }
@@ -307,10 +306,10 @@ func (srv *Server) startTCPLocked() error {
 
 	// Passive TCP/IP fingerprinting: capture packets destined for the
 	// TLS port on the configured device.
-	if srv.SniffDevice != "" {
+	if srv.Device != "" {
 		srv.loops.Add(1)
 		go srv.loop("tcp sniff", func() error {
-			return fingerprint.SniffTCP(srv.SniffDevice, srv.tcpTLSPort(), &srv.tcpFingerprints, srv.done)
+			return fingerprint.SniffTCP(srv.Device, srv.tcpTLSPort(), &srv.tcpFingerprints, srv.done)
 		})
 	}
 

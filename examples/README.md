@@ -63,7 +63,7 @@ itself (`github.com/malivvan/server`, `github.com/malivvan/server/middleware`,
   identifiers: JA3, JA4, PeetPrint, the Akamai HTTP/2 fingerprint and the
   HTTP version.
 - `fingerprint-tcpip` — passive TCP/IP fingerprinting via
-  `server.Server.SniffDevice`: IP/TCP header details (TTL, window size, MSS,
+  `server.Server.Device`: IP/TCP header details (TTL, window size, MSS,
   options order, ...) captured with pcap and attached to each request.
   Requires root/libpcap and a real interface name:
 

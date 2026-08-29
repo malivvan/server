@@ -2,13 +2,10 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package acmetest provides types for testing acme and autocert packages.
-//
-// TODO: Consider moving this to x/crypto/acme/internal/acmetest for acme tests as well.
+// Package acmetest provides types for testing the autoacme package.
 package acmetest
 
 import (
-	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -23,7 +20,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"net"
 	"path"
 	"strconv"
 	"strings"
@@ -35,29 +31,27 @@ import (
 
 	"github.com/malivvan/http"
 	"github.com/malivvan/http/httptest"
-	"github.com/malivvan/server/autocert/acme"
 )
 
-// CAServer is a simple test server which implements ACME spec bits needed for testing.
+// CAServer is a simple test server which implements the ACME spec bits needed
+// for testing, supporting only the tls-alpn-01 challenge type.
 type CAServer struct {
 	rootKey      crypto.Signer
 	rootCert     []byte // DER encoding
 	rootTemplate *x509.Certificate
 
-	t              *testing.T
-	server         *httptest.Server
-	issuer         pkix.Name
-	challengeTypes []string
-	url            string
-	roots          *x509.CertPool
-	eabRequired    bool
+	t           *testing.T
+	server      *httptest.Server
+	issuer      pkix.Name
+	url         string
+	roots       *x509.CertPool
+	eabRequired bool
 
 	mu             sync.Mutex
 	certCount      int                           // number of issued certs
 	acctRegistered bool                          // set once an account has been registered
 	domainAddr     map[string]string             // domain name to addr:port resolution
 	domainGetCert  map[string]getCertificateFunc // domain name to GetCertificate function
-	domainHandler  map[string]http.Handler       // domain name to Handle function
 	validAuthz     map[string]*authorization     // valid authz, keyed by domain name
 	authorizations []*authorization              // all authz, index is used as ID
 	orders         []*order                      // index is used as order ID
@@ -70,11 +64,9 @@ type getCertificateFunc func(hello *tls.ClientHelloInfo) (*tls.Certificate, erro
 // certs signed with the CA roots available in the Roots field.
 func NewCAServer(t *testing.T) *CAServer {
 	ca := &CAServer{t: t,
-		challengeTypes: []string{"fake-01", "tls-alpn-01", "http-01"},
-		domainAddr:     make(map[string]string),
-		domainGetCert:  make(map[string]getCertificateFunc),
-		domainHandler:  make(map[string]http.Handler),
-		validAuthz:     make(map[string]*authorization),
+		domainAddr:    make(map[string]string),
+		domainGetCert: make(map[string]getCertificateFunc),
+		validAuthz:    make(map[string]*authorization),
 	}
 
 	ca.server = httptest.NewUnstartedServer(http.HandlerFunc(ca.handle))
@@ -126,15 +118,6 @@ func (ca *CAServer) IssuerName(name pkix.Name) *CAServer {
 		panic("IssuerName must be called before Start")
 	}
 	ca.issuer = name
-	return ca
-}
-
-// ChallengeTypes sets the supported challenge types.
-func (ca *CAServer) ChallengeTypes(types ...string) *CAServer {
-	if ca.url != "" {
-		panic("ChallengeTypes must be called before Start")
-	}
-	ca.challengeTypes = types
 	return ca
 }
 
@@ -193,13 +176,6 @@ func (ca *CAServer) getCert(domain string) (getCertificateFunc, bool) {
 	return f, ok
 }
 
-func (ca *CAServer) getHandler(domain string) (http.Handler, bool) {
-	ca.mu.Lock()
-	defer ca.mu.Unlock()
-	h, ok := ca.domainHandler[domain]
-	return h, ok
-}
-
 func (ca *CAServer) httpErrorf(w http.ResponseWriter, code int, format string, a ...interface{}) {
 	s := fmt.Sprintf(format, a...)
 	ca.t.Errorf(format, a...)
@@ -222,19 +198,10 @@ func (ca *CAServer) ResolveGetCertificate(domain string, f getCertificateFunc) {
 	ca.domainGetCert[domain] = f
 }
 
-// ResolveHandler redirects HTTP requests for domain to f when
-// validating challenges for the domain authorization.
-func (ca *CAServer) ResolveHandler(domain string, h http.Handler) {
-	ca.mu.Lock()
-	defer ca.mu.Unlock()
-	ca.domainHandler[domain] = h
-}
-
 type discovery struct {
 	NewNonce   string `json:"newNonce"`
 	NewAccount string `json:"newAccount"`
 	NewOrder   string `json:"newOrder"`
-	NewAuthz   string `json:"newAuthz"`
 
 	Meta discoveryMeta `json:"meta,omitempty"`
 }
@@ -270,7 +237,6 @@ type order struct {
 func (ca *CAServer) handle(w http.ResponseWriter, r *http.Request) {
 	ca.t.Logf("%s %s", r.Method, r.URL)
 	w.Header().Set("Replay-Nonce", "nonce")
-	// TODO: Verify nonce header for all POST requests.
 
 	switch {
 	default:
@@ -320,7 +286,6 @@ func (ca *CAServer) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// TODO: Check the user account key against a ca.accountKeys?
 		w.Header().Set("Location", ca.serverURL("/accounts/1"))
 		w.WriteHeader(http.StatusCreated)
 		w.Write([]byte("{}"))
@@ -336,7 +301,7 @@ func (ca *CAServer) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		ca.mu.Lock()
 		defer ca.mu.Unlock()
-		o := &order{Status: acme.StatusPending}
+		o := &order{Status: "pending"}
 		for _, id := range req.Identifiers {
 			z := ca.authz(id.Value)
 			o.AuthzURLs = append(o.AuthzURLs, ca.serverURL("/authz/%d", z.id))
@@ -366,24 +331,18 @@ func (ca *CAServer) handle(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/challenge/"):
 		parts := strings.Split(r.URL.Path, "/")
 		typ, id := parts[len(parts)-2], parts[len(parts)-1]
-		ca.mu.Lock()
-		supported := false
-		for _, suppTyp := range ca.challengeTypes {
-			if suppTyp == typ {
-				supported = true
-			}
-		}
-		a, err := ca.storedAuthz(id)
-		ca.mu.Unlock()
-		if !supported {
+		if typ != "tls-alpn-01" {
 			ca.httpErrorf(w, http.StatusBadRequest, "unsupported challenge: %v", typ)
 			return
 		}
+		ca.mu.Lock()
+		a, err := ca.storedAuthz(id)
+		ca.mu.Unlock()
 		if err != nil {
 			ca.httpErrorf(w, http.StatusBadRequest, "challenge accept: %v", err)
 			return
 		}
-		ca.validateChallenge(a, typ)
+		ca.validateChallenge(a)
 		w.Write([]byte("{}"))
 
 	// Get authorization status requests.
@@ -418,7 +377,7 @@ func (ca *CAServer) handle(w http.ResponseWriter, r *http.Request) {
 			ca.httpErrorf(w, http.StatusBadRequest, "%v", err)
 			return
 		}
-		if o.Status != acme.StatusReady {
+		if o.Status != "ready" {
 			ca.httpErrorf(w, http.StatusForbidden, "order status: %s", o.Status)
 			return
 		}
@@ -441,7 +400,7 @@ func (ca *CAServer) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		o.leaf = der
 		o.CertURL = ca.serverURL("/issued-cert/%s", orderID)
-		o.Status = acme.StatusValid
+		o.Status = "valid"
 		if err := json.NewEncoder(w).Encode(o); err != nil {
 			panic(err)
 		}
@@ -455,7 +414,7 @@ func (ca *CAServer) handle(w http.ResponseWriter, r *http.Request) {
 			ca.httpErrorf(w, http.StatusBadRequest, "%v", err)
 			return
 		}
-		if o.Status != acme.StatusValid {
+		if o.Status != "valid" {
 			ca.httpErrorf(w, http.StatusForbidden, "order status: %s", o.Status)
 			return
 		}
@@ -508,15 +467,13 @@ func (ca *CAServer) authz(identifier string) *authorization {
 		authz = &authorization{
 			id:     authzId,
 			domain: identifier,
-			Status: acme.StatusPending,
+			Status: "pending",
 		}
-		for _, typ := range ca.challengeTypes {
-			authz.Challenges = append(authz.Challenges, challenge{
-				Type:  typ,
-				URI:   ca.serverURL("/challenge/%s/%d", typ, authzId),
-				Token: challengeToken(authz.domain, typ, authzId),
-			})
-		}
+		authz.Challenges = append(authz.Challenges, challenge{
+			Type:  "tls-alpn-01",
+			URI:   ca.serverURL("/challenge/%s/%d", "tls-alpn-01", authzId),
+			Token: challengeToken(authz.domain, authzId),
+		})
 		ca.authorizations = append(ca.authorizations, authz)
 	}
 	return authz
@@ -588,16 +545,8 @@ func (ca *CAServer) LeafCert(name, keyType string, notBefore, notAfter time.Time
 	}
 }
 
-func (ca *CAServer) validateChallenge(authz *authorization, typ string) {
-	var err error
-	switch typ {
-	case "tls-alpn-01":
-		err = ca.verifyALPNChallenge(authz)
-	case "http-01":
-		err = ca.verifyHTTPChallenge(authz)
-	default:
-		panic(fmt.Sprintf("validation of %q is not implemented", typ))
-	}
+func (ca *CAServer) validateChallenge(authz *authorization) {
+	err := ca.verifyALPNChallenge(authz)
 	ca.mu.Lock()
 	defer ca.mu.Unlock()
 	if err != nil {
@@ -606,7 +555,7 @@ func (ca *CAServer) validateChallenge(authz *authorization, typ string) {
 		authz.Status = "valid"
 		ca.validAuthz[authz.domain] = authz
 	}
-	ca.t.Logf("validated %q for %q, err: %v", typ, authz.domain, err)
+	ca.t.Logf("validated %q for %q, err: %v", "tls-alpn-01", authz.domain, err)
 	ca.t.Logf("authz %d is now %s", authz.id, authz.Status)
 
 	ca.updatePendingOrders()
@@ -618,18 +567,18 @@ func (ca *CAServer) updatePendingOrders() {
 	// An order becomes "invalid" if any authorization is "invalid".
 	// Status changes: https://tools.ietf.org/html/rfc8555#section-7.1.6
 	for i, o := range ca.orders {
-		if o.Status != acme.StatusPending {
+		if o.Status != "pending" {
 			continue
 		}
 
 		countValid, countInvalid := ca.validateAuthzURLs(o.AuthzURLs, i)
 		if countInvalid > 0 {
-			o.Status = acme.StatusInvalid
+			o.Status = "invalid"
 			ca.t.Logf("order %d is now invalid", i)
 			continue
 		}
 		if countValid == len(o.AuthzURLs) {
-			o.Status = acme.StatusReady
+			o.Status = "ready"
 			o.FinalizeURL = ca.serverURL("/new-cert/%d", i)
 			ca.t.Logf("order %d is now ready", i)
 		}
@@ -643,10 +592,10 @@ func (ca *CAServer) validateAuthzURLs(urls []string, orderNum int) (countValid, 
 			ca.t.Logf("no authz %q for order %d", zurl, orderNum)
 			continue
 		}
-		if z.Status == acme.StatusInvalid {
+		if z.Status == "invalid" {
 			countInvalid++
 		}
-		if z.Status == acme.StatusValid {
+		if z.Status == "valid" {
 			countValid++
 		}
 	}
@@ -689,7 +638,7 @@ func (ca *CAServer) verifyALPNChallenge(a *authorization) error {
 			ServerName: a.domain,
 			// TODO: support selecting ECDSA.
 			CipherSuites:      []uint16{tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305},
-			SupportedProtos:   []string{acme.ALPNProto},
+			SupportedProtos:   []string{"acme-tls/1"},
 			SupportedVersions: []uint16{tls.VersionTLS12},
 		}
 		c, err := getCert(hello)
@@ -716,60 +665,6 @@ func (ca *CAServer) verifyALPNChallenge(a *authorization) error {
 	return fmt.Errorf("verifyTokenCert: no id-pe-acmeIdentifier extension found")
 }
 
-func (ca *CAServer) verifyHTTPChallenge(a *authorization) error {
-	addr, haveAddr := ca.addr(a.domain)
-	handler, haveHandler := ca.getHandler(a.domain)
-	if !haveAddr && !haveHandler {
-		return fmt.Errorf("no resolution information for %q", a.domain)
-	}
-	if haveAddr && haveHandler {
-		return fmt.Errorf("overlapping resolution information for %q", a.domain)
-	}
-
-	token := challengeToken(a.domain, "http-01", a.id)
-	path := "/.well-known/acme-challenge/" + token
-
-	var body string
-	switch {
-	case haveAddr:
-		t := &http.Transport{
-			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, network, addr)
-			},
-		}
-		req, err := http.NewRequest("GET", "http://"+a.domain+path, nil)
-		if err != nil {
-			return err
-		}
-		res, err := t.RoundTrip(req)
-		if err != nil {
-			return err
-		}
-		if res.StatusCode != http.StatusOK {
-			return fmt.Errorf("http token: w.Code = %d; want %d", res.StatusCode, http.StatusOK)
-		}
-		b, err := io.ReadAll(res.Body)
-		if err != nil {
-			return err
-		}
-		body = string(b)
-	case haveHandler:
-		r := httptest.NewRequest("GET", path, nil)
-		r.Host = a.domain
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		if w.Code != http.StatusOK {
-			return fmt.Errorf("http token: w.Code = %d; want %d", w.Code, http.StatusOK)
-		}
-		body = w.Body.String()
-	}
-
-	if !strings.HasPrefix(body, token) {
-		return fmt.Errorf("http token value = %q; want 'token-http-01.' prefix", body)
-	}
-	return nil
-}
-
 func decodePayload(v interface{}, r io.Reader) error {
 	var req struct{ Payload string }
 	if err := json.NewDecoder(r).Decode(&req); err != nil {
@@ -782,6 +677,6 @@ func decodePayload(v interface{}, r io.Reader) error {
 	return json.Unmarshal(payload, v)
 }
 
-func challengeToken(domain, challType string, authzID int) string {
-	return fmt.Sprintf("token-%s-%s-%d", domain, challType, authzID)
+func challengeToken(domain string, authzID int) string {
+	return fmt.Sprintf("token-%s-%d", domain, authzID)
 }

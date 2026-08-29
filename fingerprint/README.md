@@ -267,7 +267,7 @@ handshake packet, which carries the fingerprint signals), stores a
 - `TCPIPDetails` — the combination of both, with capture length and ports.
 
 The server attaches the captured fingerprint to matching requests as
-`Request.Fingerprint.TCPIP` (the `Server.SniffDevice` field enables the
+`Request.Fingerprint.TCPIP` (the `Server.Device` field enables the
 capture; see the server package).
 
 ## 9. Utilities (`utils.go`)

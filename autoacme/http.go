@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package acme
+package autoacme
 
 import (
 	"bytes"
@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"io"
 	"math/big"
-	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -40,7 +39,7 @@ func (t *retryTimer) inc() {
 func (t *retryTimer) backoff(ctx context.Context, r *http.Request, res *http.Response) error {
 	d := t.backoffFn(t.n, r, res)
 	if d <= 0 {
-		return fmt.Errorf("acme: no more retries for %s; tried %d time(s)", r.URL, t.n)
+		return fmt.Errorf("autoacme: no more retries for %s; tried %d time(s)", r.URL, t.n)
 	}
 	wakeup := time.NewTimer(d)
 	defer wakeup.Stop()
@@ -216,7 +215,7 @@ func (c *Client) postNoRetry(ctx context.Context, key crypto.Signer, url string,
 	kid := noKeyID
 	if key == nil {
 		if c.Key == nil {
-			return nil, nil, errors.New("acme: Client.Key must be populated to make POST requests")
+			return nil, nil, errors.New("autoacme: Client.Key must be populated to make POST requests")
 		}
 		key = c.Key
 		kid = c.accountKID(ctx)
@@ -250,10 +249,6 @@ func (c *Client) doNoRetry(ctx context.Context, req *http.Request) (*http.Respon
 		select {
 		case <-ctx.Done():
 			// Prefer the unadorned context error.
-			// (The acme package had tests assuming this, previously from ctxhttp's
-			// behavior, predating net/http supporting contexts natively)
-			// TODO(bradfitz): reconsider this in the future. But for now this
-			// requires no test updates.
 			return nil, ctx.Err()
 		default:
 			return nil, err
@@ -269,35 +264,10 @@ func (c *Client) httpClient() *http.Client {
 	return http.DefaultClient
 }
 
-// packageVersion is the version of the module that contains this package, for
-// sending as part of the User-Agent header.
-var packageVersion string
-
-func init() {
-	// Set packageVersion if the binary was built in modules mode and x/crypto
-	// was not replaced with a different module.
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return
-	}
-	for _, m := range info.Deps {
-		if m.Path != "golang.org/x/crypto" {
-			continue
-		}
-		if m.Replace == nil {
-			packageVersion = m.Version
-		}
-		break
-	}
-}
-
-// userAgent returns the User-Agent header value. It includes the package name,
-// the module version (if available), and the c.UserAgent value (if set).
+// userAgent returns the User-Agent header value. It includes the package name
+// and the c.UserAgent value (if set).
 func (c *Client) userAgent() string {
-	ua := "github.com/malivvan/server/autocert/acme"
-	if packageVersion != "" {
-		ua += "@" + packageVersion
-	}
+	ua := "github.com/malivvan/server/autoacme"
 	if c.UserAgent != "" {
 		ua = c.UserAgent + " " + ua
 	}

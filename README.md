@@ -123,7 +123,7 @@ func main() {
 ```
 
 The server always speaks TLS with an auto-generated self-signed certificate
-per SNI host (unless `TLSConfig` or `AutoCert` is set), so test it with
+per SNI host (unless `TLS` or `ACME` is set), so test it with
 `curl -k https://localhost:443/`.
 
 More examples live in [`examples/`](examples/README.md): routing,

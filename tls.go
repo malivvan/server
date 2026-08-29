@@ -13,27 +13,32 @@ import (
 	"sync"
 	"time"
 
+	"github.com/malivvan/server/autoacme"
 	"github.com/malivvan/tls"
-	"github.com/malivvan/server/autocert"
 )
 
 // tlsConfig returns the TLS configuration for a protocol (NextProtos).
-// When Server.TLSConfig is set it is cloned and its NextProtos replaced.
-// Otherwise, when Server.AutoCert is set, certificates are provisioned via
-// autocert (e.g. Let's Encrypt); else ephemeral self-signed certificates are
+// When Server.TLS is set it is cloned and its NextProtos replaced.
+// Otherwise, when Server.ACME is set, certificates are provisioned via
+// autoacme (e.g. Let's Encrypt); else ephemeral self-signed certificates are
 // generated per SNI host.
 func (srv *Server) tlsConfig(protos ...string) *tls.Config {
-	if srv.TLSConfig != nil {
-		cfg := srv.TLSConfig.Clone()
+	if srv.TLS != nil {
+		cfg := srv.TLS.Clone()
 		cfg.NextProtos = protos
 		return cfg
 	}
 
 	var tlsConfig tls.Config
 	tlsConfig.NextProtos = protos
+	if srv.ACME != nil {
+		// The CA validates tls-alpn-01 challenges by connecting with the
+		// "acme-tls/1" ALPN protocol; offer it so issuance can complete.
+		tlsConfig.NextProtos = append(tlsConfig.NextProtos, autoacme.ALPNProto)
+	}
 	tlsConfig.GetCertificate = func(info *tls.ClientHelloInfo) (*tls.Certificate, error) {
-		if srv.AutoCert != nil {
-			return autoCertCertificate(srv.AutoCert, info)
+		if srv.ACME != nil {
+			return acmeCertificate(srv.ACME, info)
 		}
 
 		host := info.ServerName
@@ -55,10 +60,10 @@ func (srv *Server) tlsConfig(protos ...string) *tls.Config {
 	return &tlsConfig
 }
 
-// autoCertCertificate resolves a certificate for the client hello through the
-// autocert manager, adapting between the standard crypto/tls types used by
-// autocert and the github.com/malivvan/tls fork used by the server.
-func autoCertCertificate(m *autocert.Manager, info *tls.ClientHelloInfo) (*tls.Certificate, error) {
+// acmeCertificate resolves a certificate for the client hello through the
+// autoacme manager, adapting between the standard crypto/tls types used by
+// autoacme and the github.com/malivvan/tls fork used by the server.
+func acmeCertificate(m *autoacme.Manager, info *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	hello := &tls.ClientHelloInfo{
 		CipherSuites:      info.CipherSuites,
 		ServerName:        info.ServerName,

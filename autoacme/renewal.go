@@ -1,4 +1,4 @@
-package autocert
+package autoacme
 
 import (
 	"context"
@@ -10,9 +10,9 @@ import (
 // domainRenewal tracks the state used by the periodic timers
 // renewing a single domain's cert.
 type domainRenewal struct {
-	m   *Manager
-	ck  certKey
-	key crypto.Signer
+	m    *Manager
+	name string
+	key  crypto.Signer
 
 	timerMu    sync.Mutex
 	timer      *time.Timer
@@ -85,21 +85,21 @@ func (dr *domainRenewal) updateState(state *certState) {
 	dr.m.stateMu.Lock()
 	defer dr.m.stateMu.Unlock()
 	dr.key = state.key
-	dr.m.state[dr.ck] = state
+	dr.m.state[dr.name] = state
 }
 
 // do is similar to Manager.createCert but it doesn't lock a Manager.state item.
 // Instead, it requests a new certificate independently and, upon success,
-// replaces dr.m.state item with a new one and updates cache for the given domain.
+// replaces dr.m.state item with a new one and updates Store for the given domain.
 //
 // It may lock and update the Manager.state if the expiration date of the currently
-// cached cert is far enough in the future.
+// stored cert is far enough in the future.
 //
 // The returned value is a time interval after which the renewal should occur again.
 func (dr *domainRenewal) do(ctx context.Context) (time.Duration, error) {
 	// a race is likely unavoidable in a distributed environment
 	// but we try nonetheless
-	if tlscert, err := dr.m.cacheGet(ctx, dr.ck); err == nil {
+	if tlscert, err := dr.m.storedCert(dr.name); err == nil {
 		next := dr.next(tlscert.Leaf.NotBefore, tlscert.Leaf.NotAfter)
 		if next > 0 {
 			signer, ok := tlscert.PrivateKey.(crypto.Signer)
@@ -115,7 +115,7 @@ func (dr *domainRenewal) do(ctx context.Context) (time.Duration, error) {
 		}
 	}
 
-	der, leaf, err := dr.m.authorizedCert(ctx, dr.key, dr.ck)
+	der, leaf, err := dr.m.authorizedCert(ctx, dr.key, dr.name)
 	if err != nil {
 		return 0, err
 	}
@@ -128,7 +128,7 @@ func (dr *domainRenewal) do(ctx context.Context) (time.Duration, error) {
 	if err != nil {
 		return 0, err
 	}
-	if err := dr.m.cachePut(ctx, dr.ck, tlscert); err != nil {
+	if err := dr.m.storeCert(dr.name, tlscert); err != nil {
 		return 0, err
 	}
 	dr.updateState(state)

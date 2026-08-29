@@ -1,5 +1,5 @@
 // This example demonstrates passive TCP/IP fingerprinting: set the server's
-// SniffDevice to a real network interface and the server captures packets
+// Device to a real network interface and the server captures packets
 // destined for the TLS port on that interface, attaching the IP/TCP header
 // details (window size, MSS, TTL, options order, ...) to each request.
 //
@@ -30,7 +30,7 @@ func main() {
 	r.Get("/", func(w server.ResponseWriter, r *server.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Fingerprint == nil || r.Fingerprint.TCPIP == nil {
-			w.Write([]byte("{\"error\":\"no TCP/IP fingerprint captured - is SniffDevice set to a valid interface?\"}\n"))
+			w.Write([]byte("{\"error\":\"no TCP/IP fingerprint captured - is Device set to a valid interface?\"}\n"))
 			return
 		}
 		b, err := json.MarshalIndent(r.Fingerprint.TCPIP, "", "  ")
@@ -43,6 +43,6 @@ func main() {
 
 	srv := server.NewServer(":8443")
 	srv.Handler = r
-	srv.SniffDevice = *device
+	srv.Device = *device
 	log.Fatal(srv.ListenAndServe())
 }

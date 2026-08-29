@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package acme
+package autoacme
 
 import (
 	"crypto"
@@ -30,37 +30,16 @@ const (
 	StatusValid       = "valid"
 )
 
-// CRLReasonCode identifies the reason for a certificate revocation.
-type CRLReasonCode int
-
-// CRL reason codes as defined in RFC 5280.
-const (
-	CRLReasonUnspecified          CRLReasonCode = 0
-	CRLReasonKeyCompromise        CRLReasonCode = 1
-	CRLReasonCACompromise         CRLReasonCode = 2
-	CRLReasonAffiliationChanged   CRLReasonCode = 3
-	CRLReasonSuperseded           CRLReasonCode = 4
-	CRLReasonCessationOfOperation CRLReasonCode = 5
-	CRLReasonCertificateHold      CRLReasonCode = 6
-	CRLReasonRemoveFromCRL        CRLReasonCode = 8
-	CRLReasonPrivilegeWithdrawn   CRLReasonCode = 9
-	CRLReasonAACompromise         CRLReasonCode = 10
-)
-
 var (
 	// ErrUnsupportedKey is returned when an unsupported key type is encountered.
-	ErrUnsupportedKey = errors.New("acme: unknown key type; only RSA and ECDSA are supported")
+	ErrUnsupportedKey = errors.New("autoacme: unknown key type; only RSA and ECDSA are supported")
 
 	// ErrAccountAlreadyExists indicates that the Client's key has already been registered
 	// with the CA. It is returned by Register method.
-	ErrAccountAlreadyExists = errors.New("acme: account already exists")
+	ErrAccountAlreadyExists = errors.New("autoacme: account already exists")
 
 	// ErrNoAccount indicates that the Client's key has not been registered with the CA.
-	ErrNoAccount = errors.New("acme: account does not exist")
-
-	// errPreAuthorizationNotSupported indicates that the server does not
-	// support pre-authorization of identifiers.
-	errPreAuthorizationNotSupported = errors.New("acme: pre-authorization is not supported")
+	ErrNoAccount = errors.New("autoacme: account does not exist")
 )
 
 // A Subproblem describes an ACME subproblem as reported in an Error.
@@ -148,10 +127,10 @@ func (a *AuthorizationError) Error() string {
 	}
 
 	if a.Identifier != "" {
-		return fmt.Sprintf("acme: authorization error for %s: %s", a.Identifier, strings.Join(e, "; "))
+		return fmt.Sprintf("autoacme: authorization error for %s: %s", a.Identifier, strings.Join(e, "; "))
 	}
 
-	return fmt.Sprintf("acme: authorization error: %s", strings.Join(e, "; "))
+	return fmt.Sprintf("autoacme: authorization error: %s", strings.Join(e, "; "))
 }
 
 // OrderError is returned from Client's order related methods.
@@ -169,36 +148,14 @@ type OrderError struct {
 }
 
 func (oe *OrderError) Error() string {
-	str := fmt.Sprintf("acme: order %s status: %s", oe.OrderURL, oe.Status)
+	str := fmt.Sprintf("autoacme: order %s status: %s", oe.OrderURL, oe.Status)
 	if oe.Problem != nil {
 		str += fmt.Sprintf("; problem: %s", oe.Problem)
 	}
 	return str
 }
 
-// RateLimit reports whether err represents a rate limit error and
-// any Retry-After duration returned by the server.
-//
-// See the following for more details on rate limiting:
-// https://tools.ietf.org/html/draft-ietf-acme-acme-05#section-5.6
-func RateLimit(err error) (time.Duration, bool) {
-	e, ok := err.(*Error)
-	if !ok {
-		return 0, false
-	}
-	// Some CA implementations may return incorrect values.
-	// Use case-insensitive comparison.
-	if !strings.HasSuffix(strings.ToLower(e.ProblemType), ":ratelimited") {
-		return 0, false
-	}
-	if e.Header == nil {
-		return 0, true
-	}
-	return retryAfter(e.Header.Get("Retry-After")), true
-}
-
 // Account is a user account. It is associated with a private key.
-// Non-RFC 8555 fields are empty when interfacing with a compliant CA.
 type Account struct {
 	// URI is the account unique ID, which is also a URL used to retrieve
 	// account data from the CA.
@@ -218,38 +175,6 @@ type Account struct {
 	// OrdersURL is a URL from which a list of orders submitted by this account
 	// can be fetched.
 	OrdersURL string
-
-	// The terms user has agreed to.
-	// A value not matching CurrentTerms indicates that the user hasn't agreed
-	// to the actual Terms of Service of the CA.
-	//
-	// It is non-RFC 8555 compliant. Package users can store the ToS they agree to
-	// during Client's Register call in the prompt callback function.
-	AgreedTerms string
-
-	// Actual terms of a CA.
-	//
-	// It is non-RFC 8555 compliant. Use Directory's Terms field.
-	// When a CA updates their terms and requires an account agreement,
-	// a URL at which instructions to do so is available in Error's Instance field.
-	CurrentTerms string
-
-	// Authz is the authorization URL used to initiate a new authz flow.
-	//
-	// It is non-RFC 8555 compliant. Use Directory's AuthzURL or OrderURL.
-	Authz string
-
-	// Authorizations is a URI from which a list of authorizations
-	// granted to this account can be fetched via a GET request.
-	//
-	// It is non-RFC 8555 compliant and is obsoleted by OrdersURL.
-	Authorizations string
-
-	// Certificates is a URI from which a list of certificates
-	// issued for this account can be fetched via a GET request.
-	//
-	// It is non-RFC 8555 compliant and is obsoleted by OrdersURL.
-	Certificates string
 
 	// ExternalAccountBinding represents an arbitrary binding to an account of
 	// the CA which the ACME server is tied to.
@@ -281,7 +206,6 @@ type Directory struct {
 	NonceURL string
 
 	// RegURL is an account endpoint URL, allowing for creating new accounts.
-	// Pre-RFC 8555 CAs also allow modifying existing accounts at this URL.
 	RegURL string
 
 	// OrderURL is used to initiate the certificate issuance flow
@@ -291,10 +215,6 @@ type Directory struct {
 	// AuthzURL is used to initiate identifier pre-authorization flow.
 	// Empty string indicates the flow is unsupported by the CA.
 	AuthzURL string
-
-	// CertURL is a new certificate issuance endpoint URL.
-	// It is non-RFC 8555 compliant and is obsoleted by OrderURL.
-	CertURL string
 
 	// RevokeURL is used to initiate a certificate revocation flow.
 	RevokeURL string
@@ -377,29 +297,6 @@ type Order struct {
 	Error *Error
 }
 
-// OrderOption allows customizing Client.AuthorizeOrder call.
-type OrderOption interface {
-	privateOrderOpt()
-}
-
-// WithOrderNotBefore sets order's NotBefore field.
-func WithOrderNotBefore(t time.Time) OrderOption {
-	return orderNotBeforeOpt(t)
-}
-
-// WithOrderNotAfter sets order's NotAfter field.
-func WithOrderNotAfter(t time.Time) OrderOption {
-	return orderNotAfterOpt(t)
-}
-
-type orderNotBeforeOpt time.Time
-
-func (orderNotBeforeOpt) privateOrderOpt() {}
-
-type orderNotAfterOpt time.Time
-
-func (orderNotAfterOpt) privateOrderOpt() {}
-
 // Authorization encodes an authorization response.
 type Authorization struct {
 	// URI uniquely identifies a authorization.
@@ -448,17 +345,6 @@ func DomainIDs(names ...string) []AuthzID {
 	a := make([]AuthzID, len(names))
 	for i, v := range names {
 		a[i] = AuthzID{Type: "dns", Value: v}
-	}
-	return a
-}
-
-// IPIDs creates a slice of AuthzID with "ip" identifier type.
-// Each element of addr is textual form of an address as defined
-// in RFC 1123 Section 2.1 for IPv4 and in RFC 5952 Section 4 for IPv6.
-func IPIDs(addr ...string) []AuthzID {
-	a := make([]AuthzID, len(addr))
-	for i, v := range addr {
-		a[i] = AuthzID{Type: "ip", Value: v}
 	}
 	return a
 }
@@ -519,7 +405,7 @@ func (z *wireAuthz) error(uri string) *AuthorizationError {
 // Its Error field may be non-nil if the challenge is part of an Authorization
 // with StatusInvalid.
 type Challenge struct {
-	// Type is the challenge type, e.g. "http-01", "tls-alpn-01", "dns-01".
+	// Type is the challenge type, e.g. "tls-alpn-01".
 	Type string
 
 	// URI is where a challenge response can be posted to.
@@ -547,9 +433,6 @@ type Challenge struct {
 	// When unset, it defaults to an empty JSON object: {}.
 	// For most challenges, the client must not set Payload,
 	// see https://tools.ietf.org/html/rfc8555#section-7.5.1.
-	// Payload is used only for newer challenges (such as "device-attest-01")
-	// where the client must send additional data for the server to validate
-	// the challenge.
 	Payload json.RawMessage
 }
 
