@@ -1,4 +1,4 @@
-# webrtc
+# webrtc-chat
 
 A full-mesh WebRTC demo on top of the `server` package. One `server.Server`
 multiplexes four protocols on a single UDP port and a single TCP port
@@ -15,18 +15,17 @@ A second, plain-HTTP server on `:8080` serves the browser client
 
 ## Run it
 
-From this directory (it is its own Go module):
+From the module root:
 
 ```sh
-cd examples/webrtc
-go run .
+go run ./examples/webrtc-chat
 ```
 
 `-addr :443` is the default and needs root (or `CAP_NET_BIND_SERVICE`) on
 Linux. For an unprivileged test run, pick any other port:
 
 ```sh
-go run . -addr :8443
+go run ./examples/webrtc-chat -addr :8443
 ```
 
 Then open **http://localhost:8080** in two (or more) browser tabs:
@@ -102,7 +101,7 @@ The committed `wasm/main.wasm` and `wasm/wasm_exec.js` are prebuilt; rebuild
 after changing `wasm/main.go` with:
 
 ```sh
-cd examples/webrtc
+cd examples/webrtc-chat
 GOOS=js GOARCH=wasm go build -o wasm/main.wasm ./wasm
 cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" wasm/wasm_exec.js
 ```

@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>server WebRTC meet example</title>
+    <style>
+        body { font-family: sans-serif; max-width: 1000px; margin: 2rem auto; padding: 0 1rem; }
+        h1, h2 { margin-bottom: 0.4rem; }
+        section { border: 1px solid #ddd; border-radius: 6px; padding: 1rem; margin: 1rem 0; }
+        button, input, textarea { font: inherit; margin: 0.2rem 0; }
+        textarea { width: 100%; resize: vertical; }
+        #peers { min-height: 1.5rem; font-family: monospace; }
+        #chatArea { height: 10rem; overflow-y: auto; border: 1px solid #ddd; padding: 0.4rem; margin-bottom: 0.4rem; background: #fafafa; }
+        #logArea { font-family: monospace; font-size: 0.9rem; max-height: 12rem; overflow-y: auto; }
+        #videoGrid { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+        .tile { position: relative; width: 240px; }
+        .tile video { width: 100%; background: #111; border-radius: 6px; display: block; }
+        .tile-label { position: absolute; bottom: 0.2rem; left: 0.4rem; color: #fff; background: rgba(0,0,0,0.5); padding: 0.1rem 0.4rem; border-radius: 4px; font-size: 0.85rem; }
+        #localVideo { width: 240px; background: #111; border-radius: 6px; display: block; }
+        code { background: #f4f4f4; padding: 0.15rem 0.3rem; border-radius: 3px; }
+    </style>
+</head>
+<body>
+    <h1>WebRTC meet: text + audio + video over TURN/STUN on :443</h1>
+    <p>
+        This client connects to the WebSocket signaling server with a display
+        name of your choice, then establishes full-mesh audio/video streams
+        and a text chat with every other participant. ICE candidate gathering
+        uses the STUN and TURN endpoints the server announced on its UDP/TCP
+        port 443 — the same socket that also carries QUIC traffic. Open this
+        page in two or more tabs (or on several machines), pick a name in
+        each, and allow the camera/microphone permission prompt.
+    </p>
+
+    <section>
+        <h2>Join</h2>
+        <input type="text" id="nameInput" placeholder="Your display name" style="width: 16rem;" />
+        <button onclick="join()">Join the meeting</button>
+        <p id="myID">not joined</p>
+        <h3>Participants</h3>
+        <div id="peers">(join to see the participant list)</div>
+    </section>
+
+    <section>
+        <h2>Video</h2>
+        <div style="display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: flex-start;">
+            <div class="tile">
+                <video id="localVideo" autoplay muted playsinline></video>
+                <div class="tile-label">you</div>
+            </div>
+            <div id="videoGrid"></div>
+        </div>
+    </section>
+
+    <section>
+        <h2>Controls</h2>
+        <button id="audioBtn" onclick="toggleAudio()">Mute audio</button>
+        <button id="videoBtn" onclick="toggleVideo()">Disable video</button>
+        <button onclick="disconnect()">Disconnect</button>
+    </section>
+
+    <section>
+        <h2>Chat</h2>
+        <div id="chatArea"></div>
+        <textarea id="chatInput" rows="2" placeholder="Message everyone"></textarea>
+        <button onclick="sendChat()">Send</button>
+    </section>
+
+    <section>
+        <h2>Log</h2>
+        <button onclick="clearLog()">Clear</button>
+        <div id="logArea"></div>
+    </section>
+
+    <script src="wasm_exec.js"></script>
+    <script>
+        const go = new Go();
+        WebAssembly.instantiateStreaming(fetch("main.wasm"), go.importObject)
+            .then((result) => { go.run(result.instance); })
+            .catch((err) => { console.error(err); });
+    </script>
+</body>
+</html>

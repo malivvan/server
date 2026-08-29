@@ -1,7 +1,7 @@
 //go:build js && wasm
 // +build js,wasm
 
-// Package main is the browser WebRTC client for the webrtc example. It is
+// Package main is the browser WebRTC client for the webrtc-chat example. It is
 // compiled to WebAssembly (GOOS=js GOARCH=wasm) and driven from index.html:
 // it connects to the WebSocket signaling server, builds one pion/webrtc
 // PeerConnection per remote peer (backed by the browser's native WebRTC

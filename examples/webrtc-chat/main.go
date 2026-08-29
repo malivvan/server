@@ -1,4 +1,4 @@
-// Command webrtc runs a full-mesh WebRTC demo on top of the server package:
+// Command webrtc-chat runs a full-mesh WebRTC demo on top of the server package:
 //
 //   - a TURN (RFC 5766) + STUN (RFC 5389) server multiplexed with QUIC on
 //     the UDP socket of -addr (default :443), and with TLS on the TCP socket

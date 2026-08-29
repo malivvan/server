@@ -92,19 +92,36 @@ itself (`github.com/malivvan/server`, `github.com/malivvan/server/middleware`,
 
 ## WebRTC / TURN / STUN
 
-- `webrtc` — a full-mesh WebRTC demo: TURN (RFC 5766) + STUN (RFC 5389)
-  multiplexed with QUIC on one UDP socket and with TLS on one TCP socket
-  (`:443` by default), plus a plain-HTTP signaling server with a WebAssembly
-  browser client. This example is its **own Go module** (it additionally
-  depends on pion/turn, pion/webrtc and serves a compiled wasm client), so
-  it is not part of `go run ./examples/<name>` — run it from its directory:
+- `webrtc-chat` — a full-mesh WebRTC data-channel chat: TURN (RFC 5766) +
+  STUN (RFC 5389) multiplexed with QUIC on one UDP socket and with TLS on
+  one TCP socket (`:443` by default), plus a plain-HTTP signaling server
+  with a WebAssembly browser client (it additionally depends on pion/turn
+  and pion/webrtc, and serves a compiled wasm client). Run it from its
+  directory:
 
   ```sh
-  cd examples/webrtc
+  cd examples/webrtc-chat
   go run .            # needs root for :443, or: go run . -addr :8443
   # open http://localhost:8080 in two browser tabs
   ```
 
-  See `examples/webrtc/readme.md` for the full walkthrough, including the
-  browser ICE configuration (STUN/TURN URLs and credentials are announced
-  to clients through the signaling channel).
+  See `examples/webrtc-chat/readme.md` for the full walkthrough, including
+  the browser ICE configuration (STUN/TURN URLs and credentials are
+  announced to clients through the signaling channel).
+
+- `webrtc-meet` — a text + audio + video meeting on the same
+  TURN/STUN/QUIC/TLS and signaling stack: every participant picks a display
+  name on join, is dropped into a chat view with a live local video
+  preview and one video tile per remote participant, and can mute/unmute
+  audio and video on demand and disconnect. Run it from its directory:
+
+  ```sh
+  cd examples/webrtc-meet
+  go run . -addr :8443
+  # open http://localhost:8080 in two browser tabs, pick names, allow the
+  # camera/microphone permission prompt
+  ```
+
+  See `examples/webrtc-meet/readme.md` for details (media needs a secure
+  context: use the `-acme-host`/`-acme-email` flags for real certificates,
+  or test on `localhost`).

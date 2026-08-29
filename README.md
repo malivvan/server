@@ -86,9 +86,10 @@ If `RelayAddressGenerator` is left nil, the server derives one from a
 concrete IP in `Addr` (or on the bound socket); a wildcard `Addr` like
 `:443` therefore requires an explicit generator.
 
-See [`examples/webrtc`](examples/webrtc/readme.md) for a complete
+See [`examples/webrtc-chat`](examples/webrtc-chat/readme.md) for a complete
 browser-based WebRTC demo (full-mesh data channels with a WebAssembly
-client).
+client), and [`examples/webrtc-meet`](examples/webrtc-meet/readme.md) for a
+text + audio + video meeting variant.
 
 ## Getting started
 
