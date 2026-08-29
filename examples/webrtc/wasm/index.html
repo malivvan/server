@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>server WebRTC example</title>
+    <style>
+        body { font-family: sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; }
+        h1, h2 { margin-bottom: 0.4rem; }
+        section { border: 1px solid #ddd; border-radius: 6px; padding: 1rem; margin: 1rem 0; }
+        button, input, textarea { font: inherit; margin: 0.2rem 0; }
+        textarea { width: 100%; resize: vertical; }
+        #peers { min-height: 1.5rem; font-family: monospace; }
+        #logArea { font-family: monospace; font-size: 0.9rem; max-height: 20rem; overflow-y: auto; }
+        code { background: #f4f4f4; padding: 0.15rem 0.3rem; border-radius: 3px; }
+    </style>
+</head>
+<body>
+    <h1>WebRTC full-mesh over TURN/STUN on :443</h1>
+    <p>
+        This client connects to the WebSocket signaling server, then establishes
+        peer-to-peer data channels with every other connected tab. ICE candidate
+        gathering uses the STUN and TURN endpoints the server announced on its
+        UDP/TCP port 443 — the same socket that also carries QUIC traffic.
+        Open this page in two or more tabs and connect both.
+    </p>
+
+    <section>
+        <h2>Signaling</h2>
+        <button onclick="connect()">Connect to signaling server</button>
+        <button onclick="disconnect()">Disconnect</button>
+        <p id="myID">not connected</p>
+        <h3>Other peers</h3>
+        <div id="peers">(connect to see the peer list)</div>
+    </section>
+
+    <section>
+        <h2>Peer connections</h2>
+        <input type="text" id="peerIDInput" placeholder="Peer ID to connect to" style="width: 20rem;" />
+        <button onclick="connectToPeer()">Offer data channel</button>
+        <p>Peers that send you an offer are accepted automatically.</p>
+    </section>
+
+    <section>
+        <h2>Messages</h2>
+        <textarea id="message" rows="3" placeholder="Message to send over every open data channel"></textarea>
+        <button onclick="sendToAll()">Send to all peers</button>
+    </section>
+
+    <section>
+        <h2>Log</h2>
+        <button onclick="clearLog()">Clear</button>
+        <div id="logArea"></div>
+    </section>
+
+    <script src="wasm_exec.js"></script>
+    <script>
+        const go = new Go();
+        WebAssembly.instantiateStreaming(fetch("main.wasm"), go.importObject)
+            .then((result) => { go.run(result.instance); })
+            .catch((err) => { console.error(err); });
+    </script>
+</body>
+</html>

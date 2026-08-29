@@ -71,3 +71,22 @@ itself (`github.com/malivvan/server`, `github.com/malivvan/server/middleware`,
   sudo go run ./examples/fingerprint-tcpip -device eth0
   curl -k https://localhost:8443/
   ```
+
+## WebRTC / TURN / STUN
+
+- `webrtc` — a full-mesh WebRTC demo: TURN (RFC 5766) + STUN (RFC 5389)
+  multiplexed with QUIC on one UDP socket and with TLS on one TCP socket
+  (`:443` by default), plus a plain-HTTP signaling server with a WebAssembly
+  browser client. This example is its **own Go module** (it additionally
+  depends on pion/turn, pion/webrtc and serves a compiled wasm client), so
+  it is not part of `go run ./examples/<name>` — run it from its directory:
+
+  ```sh
+  cd examples/webrtc
+  go run .            # needs root for :443, or: go run . -addr :8443
+  # open http://localhost:8080 in two browser tabs
+  ```
+
+  See `examples/webrtc/readme.md` for the full walkthrough, including the
+  browser ICE configuration (STUN/TURN URLs and credentials are announced
+  to clients through the signaling channel).

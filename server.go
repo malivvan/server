@@ -14,16 +14,18 @@ import (
 	"github.com/malivvan/netmux"
 	"github.com/malivvan/quic"
 	"github.com/malivvan/quic/http3"
-	"github.com/malivvan/tls"
 	"github.com/malivvan/server/autocert"
 	"github.com/malivvan/server/fingerprint"
+	"github.com/malivvan/tls"
+	"github.com/pion/turn/v5"
 )
 
 // Server multiplexes one TCP and one UDP socket into HTTP/1.x, HTTP/2,
-// WebSocket, HTTP/3 (QUIC) and WebTransport serving, plus any additional
-// protocols the caller registers via MatchTCP/MatchUDP. It is modelled after
-// http.Server: configuration lives in exported fields, and every request is
-// dispatched to Handler with the request's fingerprint attached.
+// WebSocket, HTTP/3 (QUIC), WebTransport, TURN and STUN serving, plus any
+// additional protocols the caller registers via MatchTCP/MatchUDP. It is
+// modelled after http.Server: configuration lives in exported fields, and
+// every request is dispatched to Handler with the request's fingerprint
+// attached.
 type Server struct {
 	// Addr is the address to bind (e.g. ":443"). It is only used when the
 	// corresponding Listener/PacketConn field is nil; then the socket is
@@ -48,19 +50,36 @@ type Server struct {
 	// autocert.Manager.HTTPHandler.
 	AutoCert *autocert.Manager
 
-	// Listener is the TCP listener for HTTP/1, HTTP/2 and WebSocket.
-	// If nil, ListenAndServe binds Addr via the reuse package.
+	// Listener is the TCP listener for HTTP/1, HTTP/2, WebSocket and
+	// TURN/STUN over TCP. If nil, ListenAndServe binds Addr via the reuse
+	// package.
 	Listener net.Listener
 
-	// PacketConn is the UDP socket for HTTP/3 and WebTransport. If nil,
-	// ListenAndServe binds Addr via the reuse package.
+	// PacketConn is the UDP socket for HTTP/3, WebTransport and TURN/STUN
+	// over UDP. If nil, ListenAndServe binds Addr via the reuse package.
 	PacketConn net.PacketConn
 
 	// QUIC, when non-nil, starts the built-in QUIC (HTTP/3 + WebTransport)
 	// server on the UDP socket with the given configuration. When nil, QUIC
 	// is disabled. The QUIC matcher always has priority over user matchers
-	// registered with MatchUDP.
+	// registered with MatchUDP. When TURN is enabled, TURN ChannelData
+	// messages (RFC 5766 §11.4), which share the QUIC short-header
+	// first-byte range, are routed to the TURN conn instead of QUIC.
 	QUIC *quic.Config
+
+	// TURN, when non-nil, starts the built-in TURN server (RFC 5766) on the
+	// server's UDP and TCP sockets, demultiplexed from QUIC (UDP) and TLS
+	// (TCP) traffic. When nil, TURN is disabled. The TURN matchers run
+	// before the built-in QUIC matcher and user MatchUDP matchers, and
+	// after user MatchTCP matchers but before the TLS catch-all.
+	TURN *TURNConfig
+
+	// STUN, when non-nil, starts the built-in STUN (RFC 5389) Binding
+	// responder on the server's UDP and TCP sockets, demultiplexed from
+	// QUIC/TURN (UDP) and TLS/TURN (TCP) traffic. When nil, STUN is
+	// disabled and TURN (when enabled) answers Binding requests itself.
+	// The STUN matcher runs before the TURN and QUIC matchers.
+	STUN *STUNConfig
 
 	// Local marks local development mode. When set, TLS handshake errors of
 	// the "unknown certificate" kind are swallowed instead of tearing down
@@ -78,22 +97,27 @@ type Server struct {
 	tcpFingerprints sync.Map
 
 	// internal state
-	mu         sync.Mutex
-	ctx        context.Context
-	cancel     context.CancelFunc
-	errCh      chan error
-	done       chan struct{}
-	closeOnce  sync.Once
-	loops      sync.WaitGroup // accept/serve loop goroutines
-	conns      sync.WaitGroup // in-flight request handlers
-	tcpMux     *netmux.ConnMux
-	udpMux     *netmux.PacketConnMux
-	tcpTLS     net.Listener
-	udpQUIC    net.PacketConn
-	tcpMatches []*tcpMatchListener
-	udpMatches []*udpMatchPacketConn
-	shakeOnce  sync.Once
-	shakeErr   error
+	mu          sync.Mutex
+	ctx         context.Context
+	cancel      context.CancelFunc
+	errCh       chan error
+	done        chan struct{}
+	closeOnce   sync.Once
+	loops       sync.WaitGroup // accept/serve loop goroutines
+	conns       sync.WaitGroup // in-flight request handlers
+	tcpMux      *netmux.ConnMux
+	udpMux      *netmux.PacketConnMux
+	tcpTLS      net.Listener
+	udpQUIC     net.PacketConn
+	tcpSTUN     net.Listener
+	udpSTUN     net.PacketConn
+	tcpTURN     net.Listener
+	udpTURN     net.PacketConn
+	turnServers []*turn.Server
+	tcpMatches  []*tcpMatchListener
+	udpMatches  []*udpMatchPacketConn
+	shakeOnce   sync.Once
+	shakeErr    error
 }
 
 // NewServer returns a Server that will bind addr (e.g. ":443" or
@@ -163,7 +187,8 @@ func (srv *Server) altSvc() string {
 // MatchTCP registers an additional protocol on the TCP socket. The returned
 // net.Listener delivers connections whose leading bytes are accepted by one
 // of the matchers; matchers are tried in registration order, before the
-// built-in TLS catch-all. MatchTCP must be called before Shake/ListenAndServe.
+// built-in TURN/STUN matchers and the built-in TLS catch-all. MatchTCP must
+// be called before Shake/ListenAndServe.
 func (srv *Server) MatchTCP(matchers ...netmux.ConnMatcher) net.Listener {
 	ml := &tcpMatchListener{matchers: append([]netmux.ConnMatcher(nil), matchers...), ready: make(chan struct{})}
 	srv.mu.Lock()
@@ -177,8 +202,9 @@ func (srv *Server) MatchTCP(matchers ...netmux.ConnMatcher) net.Listener {
 
 // MatchUDP registers an additional protocol on the UDP socket. The returned
 // net.PacketConn receives packets accepted by one of the matchers; user
-// matchers are tried after the built-in QUIC matcher and before the netmux.AnyPacket()
-// catch-all. MatchUDP must be called before Shake/ListenAndServe.
+// matchers are tried after the built-in STUN, TURN and QUIC matchers and
+// before the netmux.AnyPacket() catch-all. MatchUDP must be called before
+// Shake/ListenAndServe.
 func (srv *Server) MatchUDP(matchers ...netmux.PacketConnMatcher) net.PacketConn {
 	ml := &udpMatchPacketConn{matchers: append([]netmux.PacketConnMatcher(nil), matchers...), ready: make(chan struct{})}
 	srv.mu.Lock()
@@ -205,7 +231,7 @@ func (srv *Server) shake() error {
 
 	srv.errCh = make(chan error, 4)
 
-	// ---- TCP side: user matchers, then TLS catch-all (h1/h2/ws) ----
+	// ---- TCP side: user matchers, built-in STUN/TURN, TLS catch-all ----
 	// Skipped when ServeTCP already started this side.
 	if srv.tcpMux == nil {
 		if srv.Listener == nil {
@@ -218,28 +244,14 @@ func (srv *Server) shake() error {
 			}
 			srv.Listener = l
 		}
-		srv.tcpMux = netmux.NewConnMux(srv.Listener)
-		for _, m := range srv.tcpMatches {
-			m.attach(srv.tcpMux)
-		}
-		srv.tcpTLS = tls.NewListener(srv.tcpMux.Match(netmux.AnyConn()), srv.tlsConfig("h2"))
-		srv.loops.Add(2)
-		go srv.loop("tcp mux", func() error { return srv.tcpMux.Serve() })
-		go srv.loop("tcp", func() error { return srv.serveTCP(srv.tcpTLS) })
-
-		// Passive TCP/IP fingerprinting: capture packets destined for the
-		// TLS port on the configured device.
-		if srv.SniffDevice != "" {
-			srv.loops.Add(1)
-			go srv.loop("tcp sniff", func() error {
-				return fingerprint.SniffTCP(srv.SniffDevice, srv.tcpTLSPort(), &srv.tcpFingerprints, srv.done)
-			})
+		if err := srv.startTCPLocked(); err != nil {
+			return err
 		}
 	}
 
-	// ---- UDP side: QUIC, user matchers, Any() catch-all ----
+	// ---- UDP side: STUN, TURN, QUIC, user matchers, Any() catch-all ----
 	// Skipped when ServeUDP already started this side.
-	if srv.udpMux == nil && (srv.QUIC != nil || len(srv.udpMatches) > 0) {
+	if srv.udpMux == nil && srv.udpEnabled() {
 		if srv.PacketConn == nil {
 			if srv.Addr == "" {
 				return errors.New("server: Addr must be set when PacketConn is nil")
@@ -250,20 +262,96 @@ func (srv *Server) shake() error {
 			}
 			srv.PacketConn = c
 		}
-		srv.udpMux = netmux.NewPacketConnMux(srv.PacketConn)
-		srv.loops.Add(2)
-		if srv.QUIC != nil {
-			srv.udpQUIC = srv.udpMux.Match(netmux.PacketQUIC())
-			go srv.loop("quic", func() error { return srv.serveQUIC(srv.udpQUIC) })
-		} else {
-			srv.loops.Done()
+		if err := srv.startUDPLocked(); err != nil {
+			return err
 		}
-		for _, m := range srv.udpMatches {
-			m.attach(srv.udpMux)
-		}
-		_ = srv.udpMux.Match(netmux.AnyPacket()) // catch-all for unmatched user protocols
-		go srv.loop("udp mux", func() error { return srv.udpMux.Serve() })
 	}
+
+	return nil
+}
+
+// udpEnabled reports whether the UDP side has anything to serve.
+func (srv *Server) udpEnabled() bool {
+	return srv.QUIC != nil || srv.TURN != nil || srv.STUN != nil || len(srv.udpMatches) > 0
+}
+
+// startTCPLocked builds the TCP multiplexer (user matchers, built-in
+// STUN/TURN, TLS catch-all) and starts its serve loops. The caller must hold
+// srv.mu and srv.Listener must be set; srv.tcpMux must be nil.
+func (srv *Server) startTCPLocked() error {
+	srv.tcpMux = netmux.NewConnMux(srv.Listener)
+	for _, m := range srv.tcpMatches {
+		m.attach(srv.tcpMux)
+	}
+
+	// Built-in STUN/TURN matchers run after user matchers and before the
+	// TLS catch-all: a user matcher can always override them, and they can
+	// always override TLS.
+	stunEnabled := srv.STUN != nil
+	if stunEnabled {
+		srv.tcpSTUN = srv.tcpMux.Match(stunTCPMatcher(srv.TURN != nil))
+		srv.loops.Add(1)
+		go srv.loop("stun tcp", func() error { return srv.serveSTUNTCP(srv.tcpSTUN) })
+	}
+	if srv.TURN != nil {
+		srv.tcpTURN = srv.tcpMux.Match(turnTCPMatcher(stunEnabled))
+		if err := srv.startTURNTCP(srv.tcpTURN); err != nil {
+			return err
+		}
+	}
+
+	srv.tcpTLS = tls.NewListener(srv.tcpMux.Match(netmux.AnyConn()), srv.tlsConfig("h2"))
+	srv.loops.Add(2)
+	go srv.loop("tcp mux", func() error { return srv.tcpMux.Serve() })
+	go srv.loop("tcp", func() error { return srv.serveTCP(srv.tcpTLS) })
+
+	// Passive TCP/IP fingerprinting: capture packets destined for the
+	// TLS port on the configured device.
+	if srv.SniffDevice != "" {
+		srv.loops.Add(1)
+		go srv.loop("tcp sniff", func() error {
+			return fingerprint.SniffTCP(srv.SniffDevice, srv.tcpTLSPort(), &srv.tcpFingerprints, srv.done)
+		})
+	}
+
+	return nil
+}
+
+// startUDPLocked builds the UDP multiplexer (built-in STUN, TURN, QUIC, user
+// matchers, Any() catch-all) and starts its serve loops. The caller must
+// hold srv.mu and srv.PacketConn must be set; srv.udpMux must be nil.
+func (srv *Server) startUDPLocked() error {
+	srv.udpMux = netmux.NewPacketConnMux(srv.PacketConn)
+
+	// Built-in STUN/TURN matchers run before the built-in QUIC matcher and
+	// user matchers. STUN Binding requests (top two bits 00) cannot be QUIC
+	// packets, and the QUIC matcher yields TURN ChannelData (shared
+	// first-byte range) to TURN, so neither built-in steals QUIC traffic.
+	stunEnabled := srv.STUN != nil
+	if stunEnabled {
+		srv.udpSTUN = srv.udpMux.Match(stunPacketMatcher(srv.TURN != nil))
+		srv.loops.Add(1)
+		go srv.loop("stun", func() error { return srv.serveSTUN(srv.udpSTUN) })
+	}
+	if srv.TURN != nil {
+		srv.udpTURN = srv.udpMux.Match(turnPacketMatcher(stunEnabled))
+		if err := srv.startTURNUDP(srv.udpTURN); err != nil {
+			return err
+		}
+	}
+
+	srv.loops.Add(2)
+	if srv.QUIC != nil {
+		srv.udpQUIC = srv.udpMux.Match(quicPacketMatcher(srv.TURN != nil))
+		go srv.loop("quic", func() error { return srv.serveQUIC(srv.udpQUIC) })
+	} else {
+		srv.loops.Done()
+	}
+	for _, m := range srv.udpMatches {
+		m.attach(srv.udpMux)
+	}
+	_ = srv.udpMux.Match(netmux.AnyPacket()) // catch-all for unmatched user protocols
+	go srv.loop("udp mux", func() error { return srv.udpMux.Serve() })
 
 	return nil
 }
@@ -296,9 +384,9 @@ func (srv *Server) ListenAndServe() error {
 	}
 }
 
-// ServeTCP starts only the TCP side (HTTP/1, HTTP/2, WebSocket and any TCP
-// matchers) on the given listener and blocks until it fails or the server is
-// shut down.
+// ServeTCP starts only the TCP side (HTTP/1, HTTP/2, WebSocket, TURN/STUN
+// over TCP and any TCP matchers) on the given listener and blocks until it
+// fails or the server is shut down.
 func (srv *Server) ServeTCP(l net.Listener) error {
 	srv.mu.Lock()
 	if srv.tcpMux != nil {
@@ -307,24 +395,11 @@ func (srv *Server) ServeTCP(l net.Listener) error {
 	}
 	srv.Listener = l
 	srv.errCh = make(chan error, 4)
-	srv.tcpMux = netmux.NewConnMux(l)
-	for _, m := range srv.tcpMatches {
-		m.attach(srv.tcpMux)
-	}
-	srv.tcpTLS = tls.NewListener(srv.tcpMux.Match(netmux.AnyConn()), srv.tlsConfig("h2"))
-	srv.loops.Add(2)
-	go srv.loop("tcp mux", func() error { return srv.tcpMux.Serve() })
-	go srv.loop("tcp", func() error { return srv.serveTCP(srv.tcpTLS) })
-
-	// Passive TCP/IP fingerprinting: capture packets destined for the
-	// TLS port on the configured device.
-	if srv.SniffDevice != "" {
-		srv.loops.Add(1)
-		go srv.loop("tcp sniff", func() error {
-			return fingerprint.SniffTCP(srv.SniffDevice, srv.tcpTLSPort(), &srv.tcpFingerprints, srv.done)
-		})
-	}
+	err := srv.startTCPLocked()
 	srv.mu.Unlock()
+	if err != nil {
+		return err
+	}
 
 	select {
 	case <-srv.done:
@@ -337,9 +412,9 @@ func (srv *Server) ServeTCP(l net.Listener) error {
 	}
 }
 
-// ServeUDP starts only the UDP side (QUIC/WebTransport when QUIC is set,
-// plus any UDP matchers) on the given packet conn and blocks until it fails
-// or the server is shut down.
+// ServeUDP starts only the UDP side (STUN/TURN, QUIC/WebTransport when QUIC
+// is set, plus any UDP matchers) on the given packet conn and blocks until
+// it fails or the server is shut down.
 func (srv *Server) ServeUDP(c net.PacketConn) error {
 	srv.mu.Lock()
 	if srv.udpMux != nil {
@@ -348,20 +423,11 @@ func (srv *Server) ServeUDP(c net.PacketConn) error {
 	}
 	srv.PacketConn = c
 	srv.errCh = make(chan error, 4)
-	srv.udpMux = netmux.NewPacketConnMux(c)
-	srv.loops.Add(2)
-	if srv.QUIC != nil {
-		srv.udpQUIC = srv.udpMux.Match(netmux.PacketQUIC())
-		go srv.loop("quic", func() error { return srv.serveQUIC(srv.udpQUIC) })
-	} else {
-		srv.loops.Done()
-	}
-	for _, m := range srv.udpMatches {
-		m.attach(srv.udpMux)
-	}
-	_ = srv.udpMux.Match(netmux.AnyPacket())
-	go srv.loop("udp mux", func() error { return srv.udpMux.Serve() })
+	err := srv.startUDPLocked()
 	srv.mu.Unlock()
+	if err != nil {
+		return err
+	}
 
 	select {
 	case <-srv.done:
@@ -374,16 +440,23 @@ func (srv *Server) ServeUDP(c net.PacketConn) error {
 	}
 }
 
-// closeSockets stops the multiplexers and sockets. Guarded by closeOnce so
-// concurrent Shutdown/Close calls cannot double-close.
+// closeSockets stops the TURN servers, multiplexers and sockets. Guarded by
+// closeOnce so concurrent Shutdown/Close calls cannot double-close.
 func (srv *Server) closeSockets() {
 	srv.mu.Lock()
 	tcpMux := srv.tcpMux
 	udpMux := srv.udpMux
 	l := srv.Listener
 	pc := srv.PacketConn
+	turnServers := append([]*turn.Server(nil), srv.turnServers...)
 	srv.mu.Unlock()
 
+	// Closing the TURN servers closes the virtual conns/listeners they were
+	// given, unregistering them from the multiplexers without touching the
+	// base sockets.
+	for _, ts := range turnServers {
+		_ = ts.Close()
+	}
 	if tcpMux != nil {
 		tcpMux.Close()
 	}
