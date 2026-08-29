@@ -14,8 +14,9 @@ import (
 	"github.com/malivvan/netmux"
 	"github.com/malivvan/quic"
 	"github.com/malivvan/quic/http3"
-	"github.com/malivvan/server/autoacme"
+	"github.com/malivvan/server/autocert"
 	"github.com/malivvan/server/fingerprint"
+	"github.com/malivvan/server/geoip"
 	"github.com/malivvan/tls"
 	"github.com/pion/turn/v5"
 )
@@ -43,11 +44,11 @@ type Server struct {
 	TLS *tls.Config
 
 	// ACME, when set and TLS is nil, provisions TLS certificates
-	// automatically via autoacme (e.g. Let's Encrypt) for the SNI hosts
+	// automatically via autocert (e.g. Let's Encrypt) for the SNI hosts
 	// the manager is configured with (HostPolicy and Store). Certificates
 	// are obtained and renewed using the "tls-alpn-01" challenge type, so
 	// no HTTP-01 endpoint on port 80 is required.
-	ACME *autoacme.Manager
+	ACME *autocert.Manager
 
 	// Listener is the TCP listener for HTTP/1, HTTP/2, WebSocket and
 	// TURN/STUN over TCP. If nil, ListenAndServe binds Addr via the reuse
@@ -80,6 +81,13 @@ type Server struct {
 	// The STUN matcher runs before the TURN and QUIC matchers.
 	STUN *STUNConfig
 
+	// GeoIP, when non-nil, enables GeoIP lookups: the GeoLite2 Country,
+	// City and ASN databases are downloaded from MaxMind (when a License
+	// key is set and the file is missing or due for refresh), opened and
+	// used to populate the Country, City and ASN fields of every Request
+	// whose corresponding config flag is set.
+	GeoIP *GeoIPConfig
+
 	// Local marks local development mode. When set, TLS handshake errors of
 	// the "unknown certificate" kind are swallowed instead of tearing down
 	// the connection.
@@ -94,6 +102,13 @@ type Server struct {
 	// tcpFingerprints stores captured TCP/IP fingerprints keyed by
 	// "sourceIP:sourcePort" (see fingerprint.SniffTCP).
 	tcpFingerprints sync.Map
+
+	// GeoIP runtime state (see GeoIPConfig).
+	geoipOnce   sync.Once
+	geoipCfg    *geoIPConfig
+	geoipMu     sync.RWMutex
+	geoipReader geoIPReaders
+	geoipClosed []*geoip.Reader // retired readers, closed at shutdown
 
 	// internal state
 	mu          sync.Mutex
@@ -278,6 +293,7 @@ func (srv *Server) udpEnabled() bool {
 // STUN/TURN, TLS catch-all) and starts its serve loops. The caller must hold
 // srv.mu and srv.Listener must be set; srv.tcpMux must be nil.
 func (srv *Server) startTCPLocked() error {
+	srv.startGeoIP()
 	srv.tcpMux = netmux.NewConnMux(srv.Listener)
 	for _, m := range srv.tcpMatches {
 		m.attach(srv.tcpMux)
@@ -320,6 +336,7 @@ func (srv *Server) startTCPLocked() error {
 // matchers, Any() catch-all) and starts its serve loops. The caller must
 // hold srv.mu and srv.PacketConn must be set; srv.udpMux must be nil.
 func (srv *Server) startUDPLocked() error {
+	srv.startGeoIP()
 	srv.udpMux = netmux.NewPacketConnMux(srv.PacketConn)
 
 	// Built-in STUN/TURN matchers run before the built-in QUIC matcher and
@@ -500,6 +517,8 @@ func (srv *Server) Shutdown(ctx context.Context) error {
 	}()
 	select {
 	case <-done:
+		// No more request handlers may call into the GeoIP readers.
+		srv.closeGeoIP()
 		return nil
 	case <-ctx.Done():
 		return ctx.Err()

@@ -19,6 +19,8 @@ import (
 // perform the server's connection upgrades.
 func ToHTTPHandler(h Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Note: the adapter has no server instance, so GeoIP data is not
+		// attached here.
 		h.ServeHTTP(ToResponseWriter(w), &Request{Request: r})
 	})
 }

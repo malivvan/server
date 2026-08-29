@@ -1,4 +1,4 @@
-package autoacme
+package autocert
 
 import (
 	"context"

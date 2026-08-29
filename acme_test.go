@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/malivvan/http"
-	"github.com/malivvan/server/autoacme"
-	"github.com/malivvan/server/autoacme/acmetest"
+	"github.com/malivvan/server/autocert"
+	"github.com/malivvan/server/autocert/acmetest"
 	"github.com/malivvan/tls"
 )
 
@@ -25,14 +25,14 @@ func TestServerACME(t *testing.T) {
 	ca := acmetest.NewCAServer(t).Start()
 
 	storeDir := t.TempDir()
-	store, err := autoacme.NewFileStore(storeDir)
+	store, err := autocert.NewFileStore(storeDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := &autoacme.Manager{
-		Prompt: autoacme.AcceptTOS,
+	m := &autocert.Manager{
+		Prompt: autocert.AcceptTOS,
 		Store:  store,
-		Client: &autoacme.Client{DirectoryURL: ca.URL()},
+		Client: &autocert.Client{DirectoryURL: ca.URL()},
 	}
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -98,10 +98,10 @@ func TestServerACME(t *testing.T) {
 
 	// A second client handshake must be served from the store: swap in a
 	// manager whose CA is unreachable, so any ACME attempt would fail.
-	m2 := &autoacme.Manager{
-		Prompt: autoacme.AcceptTOS,
+	m2 := &autocert.Manager{
+		Prompt: autocert.AcceptTOS,
 		Store:  store,
-		Client: &autoacme.Client{DirectoryURL: "http://127.0.0.1:1/"},
+		Client: &autocert.Client{DirectoryURL: "http://127.0.0.1:1/"},
 	}
 	srv.ACME = m2
 	req, err := http.NewRequest("GET", "https://"+ln.Addr().String()+"/", nil)

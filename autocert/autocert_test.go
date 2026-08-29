@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package autoacme
+package autocert
 
 import (
 	"crypto"
@@ -24,7 +24,7 @@ import (
 
 	"github.com/malivvan/http"
 	"github.com/malivvan/http/httptest"
-	"github.com/malivvan/server/autoacme/acmetest"
+	"github.com/malivvan/server/autocert/acmetest"
 	"github.com/malivvan/tls"
 )
 

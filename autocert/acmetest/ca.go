@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package acmetest provides types for testing the autoacme package.
+// Package acmetest provides types for testing the autocert package.
 package acmetest
 
 import (

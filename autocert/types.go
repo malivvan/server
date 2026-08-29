@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package autoacme
+package autocert
 
 import (
 	"crypto"
@@ -32,14 +32,14 @@ const (
 
 var (
 	// ErrUnsupportedKey is returned when an unsupported key type is encountered.
-	ErrUnsupportedKey = errors.New("autoacme: unknown key type; only RSA and ECDSA are supported")
+	ErrUnsupportedKey = errors.New("autocert: unknown key type; only RSA and ECDSA are supported")
 
 	// ErrAccountAlreadyExists indicates that the Client's key has already been registered
 	// with the CA. It is returned by Register method.
-	ErrAccountAlreadyExists = errors.New("autoacme: account already exists")
+	ErrAccountAlreadyExists = errors.New("autocert: account already exists")
 
 	// ErrNoAccount indicates that the Client's key has not been registered with the CA.
-	ErrNoAccount = errors.New("autoacme: account does not exist")
+	ErrNoAccount = errors.New("autocert: account does not exist")
 )
 
 // A Subproblem describes an ACME subproblem as reported in an Error.
@@ -127,10 +127,10 @@ func (a *AuthorizationError) Error() string {
 	}
 
 	if a.Identifier != "" {
-		return fmt.Sprintf("autoacme: authorization error for %s: %s", a.Identifier, strings.Join(e, "; "))
+		return fmt.Sprintf("autocert: authorization error for %s: %s", a.Identifier, strings.Join(e, "; "))
 	}
 
-	return fmt.Sprintf("autoacme: authorization error: %s", strings.Join(e, "; "))
+	return fmt.Sprintf("autocert: authorization error: %s", strings.Join(e, "; "))
 }
 
 // OrderError is returned from Client's order related methods.
@@ -148,7 +148,7 @@ type OrderError struct {
 }
 
 func (oe *OrderError) Error() string {
-	str := fmt.Sprintf("autoacme: order %s status: %s", oe.OrderURL, oe.Status)
+	str := fmt.Sprintf("autocert: order %s status: %s", oe.OrderURL, oe.Status)
 	if oe.Problem != nil {
 		str += fmt.Sprintf("; problem: %s", oe.Problem)
 	}

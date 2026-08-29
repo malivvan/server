@@ -219,10 +219,12 @@ func (srv *Server) handleHTTP1(conn net.Conn, rawReq []byte, tlsDetails *fingerp
 		req:    httpReq,
 	}
 
-	srv.handler().ServeHTTP(w, &Request{
+	req2 := &Request{
 		Request:     httpReq,
 		Fingerprint: &req,
-	})
+	}
+	srv.attachGeoIP(req2, conn.RemoteAddr().String())
+	srv.handler().ServeHTTP(w, req2)
 
 	if w.hijacked {
 		return nil
@@ -326,10 +328,12 @@ func (srv *Server) handleHTTP2(conn net.Conn, tlsFingerprint *fingerprint.TLSDet
 		altSvc:   srv.altSvc(),
 	}
 
-	srv.handler().ServeHTTP(w, &Request{
+	req2 := &Request{
 		Request:     httpRequestFromH2Headers(headerFrame.Headers),
 		Fingerprint: &req,
-	})
+	}
+	srv.attachGeoIP(req2, conn.RemoteAddr().String())
+	srv.handler().ServeHTTP(w, req2)
 
 	w.finish()
 
@@ -521,9 +525,11 @@ func (srv *Server) handleHTTP3(upgrade func(w http.ResponseWriter, r *http.Reque
 		// Track the handler so Shutdown waits for in-flight HTTP/3 requests.
 		srv.conns.Add(1)
 		defer srv.conns.Done()
-		srv.handler().ServeHTTP(hw, &Request{
+		req3 := &Request{
 			Request:     r,
 			Fingerprint: &req,
-		})
+		}
+		srv.attachGeoIP(req3, r.RemoteAddr)
+		srv.handler().ServeHTTP(hw, req3)
 	})
 }

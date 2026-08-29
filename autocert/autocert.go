@@ -1,10 +1,10 @@
-// Package autoacme provides automatic access to certificates from Let's Encrypt
+// Package autocert provides automatic access to certificates from Let's Encrypt
 // and any other ACME-based CA using only the "tls-alpn-01" challenge type.
 //
 // It is a minimal, consolidated ACME client: the Manager obtains, caches and
 // renews certificates automatically, and serves tls-alpn-01 challenge
 // responses to the CA during domain ownership verification.
-package autoacme
+package autocert
 
 import (
 	"bytes"
@@ -36,7 +36,7 @@ import (
 const DefaultACMEDirectory = "https://acme-v02.api.letsencrypt.org/directory"
 
 // ErrCacheMiss is returned when a certificate is not found in the Store.
-var ErrCacheMiss = errors.New("autoacme: certificate not found in store")
+var ErrCacheMiss = errors.New("autocert: certificate not found in store")
 
 // createCertRetryAfter is how much time to wait before removing a failed state
 // entry due to an unsuccessful createCert call.
@@ -167,7 +167,7 @@ func HostWhitelist(hosts ...string) HostPolicy {
 	}
 	return func(_ context.Context, host string) error {
 		if !whitelist[host] {
-			return fmt.Errorf("autoacme: host %q not configured in HostWhitelist", host)
+			return fmt.Errorf("autocert: host %q not configured in HostWhitelist", host)
 		}
 		return nil
 	}
@@ -305,10 +305,10 @@ func (m *Manager) TLSConfig() *tls.Config {
 func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	name := hello.ServerName
 	if name == "" {
-		return nil, errors.New("autoacme: missing server name")
+		return nil, errors.New("autocert: missing server name")
 	}
 	if !strings.Contains(strings.Trim(name, "."), ".") {
-		return nil, errors.New("autoacme: server name component count invalid")
+		return nil, errors.New("autocert: server name component count invalid")
 	}
 
 	// Note that this conversion is necessary because some server names in the handshakes
@@ -321,7 +321,7 @@ func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 	// idna.Punycode.ToASCII (or just idna.ToASCII) here.
 	name, err := idna.Lookup.ToASCII(name)
 	if err != nil {
-		return nil, errors.New("autoacme: server name contains invalid character")
+		return nil, errors.New("autocert: server name contains invalid character")
 	}
 
 	// In the worst-case scenario, the timeout needs to account for caching, host policy,
@@ -336,7 +336,7 @@ func (m *Manager) GetCertificate(hello *tls.ClientHelloInfo) (*tls.Certificate, 
 		if cert := m.certTokens[name]; cert != nil {
 			return cert, nil
 		}
-		return nil, fmt.Errorf("autoacme: no token cert for %q", name)
+		return nil, fmt.Errorf("autocert: no token cert for %q", name)
 	}
 
 	// regular domain
@@ -390,7 +390,7 @@ func (m *Manager) cert(ctx context.Context, name string) (*tls.Certificate, erro
 	}
 	signer, ok := cert.PrivateKey.(crypto.Signer)
 	if !ok {
-		return nil, errors.New("autoacme: private key cannot sign")
+		return nil, errors.New("autocert: private key cannot sign")
 	}
 	if m.state == nil {
 		m.state = make(map[string]*certState)
@@ -486,7 +486,7 @@ func (m *Manager) storeCert(name string, tlscert *tls.Certificate) error {
 			return err
 		}
 	default:
-		return errors.New("autoacme: unknown private key type")
+		return errors.New("autocert: unknown private key type")
 	}
 
 	return m.Store.Set(name, crt.String(), key.String())
@@ -641,7 +641,7 @@ AuthorizeOrderLoop:
 		case StatusPending:
 			// Continue normal Order-based flow.
 		default:
-			return nil, fmt.Errorf("autoacme: invalid new order status %q; order URL: %q", o.Status, o.URI)
+			return nil, fmt.Errorf("autocert: invalid new order status %q; order URL: %q", o.Status, o.URI)
 		}
 
 		// Satisfy all pending authorizations.
@@ -657,7 +657,7 @@ AuthorizeOrderLoop:
 			// Pick the tls-alpn-01 challenge.
 			chal := pickChallenge("tls-alpn-01", z.Challenges)
 			if chal == nil {
-				return nil, fmt.Errorf("autoacme: unable to satisfy %q for domain %q: no tls-alpn-01 challenge found", z.URI, domain)
+				return nil, fmt.Errorf("autocert: unable to satisfy %q for domain %q: no tls-alpn-01 challenge found", z.URI, domain)
 			}
 			// Respond to the challenge and wait for validation result.
 			cleanup, err := m.fulfill(ctx, client, chal, domain)
@@ -726,7 +726,7 @@ func (m *Manager) fulfill(ctx context.Context, client *Client, chal *Challenge, 
 		m.putCertToken(domain, &cert)
 		return func() { go m.deleteCertToken(domain) }, nil
 	}
-	return nil, fmt.Errorf("autoacme: unknown challenge type %q", chal.Type)
+	return nil, fmt.Errorf("autocert: unknown challenge type %q", chal.Type)
 }
 
 // putCertToken stores the token certificate with the specified name
@@ -807,7 +807,7 @@ func (m *Manager) acmeClient(ctx context.Context) (*Client, error) {
 		client.Key = m.acctKey
 	}
 	if client.UserAgent == "" {
-		client.UserAgent = "autoacme"
+		client.UserAgent = "autocert"
 	}
 	var contact []string
 	if m.Email != "" {
@@ -858,10 +858,10 @@ type certState struct {
 // Callers should wrap it in s.RLock() and s.RUnlock().
 func (s *certState) tlscert() (*tls.Certificate, error) {
 	if s.key == nil {
-		return nil, errors.New("autoacme: missing signer")
+		return nil, errors.New("autocert: missing signer")
 	}
 	if len(s.cert) == 0 {
-		return nil, errors.New("autoacme: missing certificate")
+		return nil, errors.New("autocert: missing certificate")
 	}
 	return &tls.Certificate{
 		PrivateKey:  s.key,
@@ -896,14 +896,14 @@ func parsePrivateKey(der []byte) (crypto.Signer, error) {
 		case *ecdsa.PrivateKey:
 			return key, nil
 		default:
-			return nil, errors.New("autoacme: unknown private key type in PKCS#8 wrapping")
+			return nil, errors.New("autocert: unknown private key type in PKCS#8 wrapping")
 		}
 	}
 	if key, err := x509.ParseECPrivateKey(der); err == nil {
 		return key, nil
 	}
 
-	return nil, errors.New("autoacme: failed to parse private key")
+	return nil, errors.New("autocert: failed to parse private key")
 }
 
 // validCert parses a cert chain provided as der argument and verifies the leaf and der[0]
@@ -924,43 +924,43 @@ func validCert(name string, der [][]byte, key crypto.Signer, now time.Time) (lea
 	}
 	x509Cert, err := x509.ParseCertificates(pub)
 	if err != nil || len(x509Cert) == 0 {
-		return nil, errors.New("autoacme: no public key found")
+		return nil, errors.New("autocert: no public key found")
 	}
 	// verify the leaf is not expired and matches the domain name
 	leaf = x509Cert[0]
 	if now.Before(leaf.NotBefore) {
-		return nil, errors.New("autoacme: certificate is not valid yet")
+		return nil, errors.New("autocert: certificate is not valid yet")
 	}
 	if now.After(leaf.NotAfter) {
-		return nil, errors.New("autoacme: expired certificate")
+		return nil, errors.New("autocert: expired certificate")
 	}
 	if err := leaf.VerifyHostname(name); err != nil {
 		return nil, err
 	}
 	// renew certificates revoked by Let's Encrypt in January 2022
 	if isRevokedLetsEncrypt(leaf) {
-		return nil, errors.New("autoacme: certificate was probably revoked by Let's Encrypt")
+		return nil, errors.New("autocert: certificate was probably revoked by Let's Encrypt")
 	}
 	// ensure the leaf corresponds to the private key
 	switch pub := leaf.PublicKey.(type) {
 	case *rsa.PublicKey:
 		prv, ok := key.(*rsa.PrivateKey)
 		if !ok {
-			return nil, errors.New("autoacme: private key type does not match public key type")
+			return nil, errors.New("autocert: private key type does not match public key type")
 		}
 		if pub.N.Cmp(prv.N) != 0 {
-			return nil, errors.New("autoacme: private key does not match public key")
+			return nil, errors.New("autocert: private key does not match public key")
 		}
 	case *ecdsa.PublicKey:
 		prv, ok := key.(*ecdsa.PrivateKey)
 		if !ok {
-			return nil, errors.New("autoacme: private key type does not match public key type")
+			return nil, errors.New("autocert: private key type does not match public key type")
 		}
 		if pub.X.Cmp(prv.X) != 0 || pub.Y.Cmp(prv.Y) != 0 {
-			return nil, errors.New("autoacme: private key does not match public key")
+			return nil, errors.New("autocert: private key does not match public key")
 		}
 	default:
-		return nil, errors.New("autoacme: unknown public key algorithm")
+		return nil, errors.New("autocert: unknown public key algorithm")
 	}
 	return leaf, nil
 }

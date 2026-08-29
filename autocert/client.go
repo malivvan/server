@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package autoacme
+package autocert
 
 import (
 	"context"
@@ -142,7 +142,7 @@ func (c *Client) accountKID(ctx context.Context) KeyID {
 	return c.KID
 }
 
-var errPreRFC = errors.New("autoacme: server does not support the RFC 8555 version of ACME")
+var errPreRFC = errors.New("autocert: server does not support the RFC 8555 version of ACME")
 
 // Discover performs ACME server discovery using c.DirectoryURL.
 // It caches successful result. So, subsequent calls will not result in
@@ -222,7 +222,7 @@ func AcceptTOS(tosURL string) bool { return true }
 // to an updated Terms of Service.
 func (c *Client) Register(ctx context.Context, acct *Account, prompt func(tosURL string) bool) (*Account, error) {
 	if c.Key == nil {
-		return nil, errors.New("autoacme: client.Key must be set to Register")
+		return nil, errors.New("autocert: client.Key must be set to Register")
 	}
 	if _, err := c.Discover(ctx); err != nil {
 		return nil, err
@@ -245,7 +245,7 @@ func (c *Client) registerRFC(ctx context.Context, acct *Account, prompt func(tos
 	}
 	if c.dir.Terms != "" {
 		if prompt == nil {
-			return nil, errors.New("autoacme: missing Manager.Prompt to accept server's terms of service")
+			return nil, errors.New("autocert: missing Manager.Prompt to accept server's terms of service")
 		}
 		req.TermsAgreed = prompt(c.dir.Terms)
 	}
@@ -254,7 +254,7 @@ func (c *Client) registerRFC(ctx context.Context, acct *Account, prompt func(tos
 	if acct.ExternalAccountBinding != nil {
 		eabJWS, err := c.encodeExternalAccountBinding(acct.ExternalAccountBinding)
 		if err != nil {
-			return nil, fmt.Errorf("autoacme: failed to encode external account binding: %v", err)
+			return nil, fmt.Errorf("autocert: failed to encode external account binding: %v", err)
 		}
 		req.ExternalAccountBinding = eabJWS
 	}
@@ -314,7 +314,7 @@ func responseAccount(res *http.Response) (*Account, error) {
 		Orders  string
 	}
 	if err := json.NewDecoder(res.Body).Decode(&v); err != nil {
-		return nil, fmt.Errorf("autoacme: invalid account response: %v", err)
+		return nil, fmt.Errorf("autocert: invalid account response: %v", err)
 	}
 	return &Account{
 		URI:       res.Header.Get("Location"),
@@ -373,7 +373,7 @@ func (c *Client) GetAuthorization(ctx context.Context, url string) (*Authorizati
 	defer res.Body.Close()
 	var v wireAuthz
 	if err := json.NewDecoder(res.Body).Decode(&v); err != nil {
-		return nil, fmt.Errorf("autoacme: invalid response: %v", err)
+		return nil, fmt.Errorf("autocert: invalid response: %v", err)
 	}
 	return v.authorization(url), nil
 }
@@ -484,7 +484,7 @@ func (c *Client) Accept(ctx context.Context, chal *Challenge) (*Challenge, error
 
 	var v wireChallenge
 	if err := json.NewDecoder(res.Body).Decode(&v); err != nil {
-		return nil, fmt.Errorf("autoacme: invalid response: %v", err)
+		return nil, fmt.Errorf("autocert: invalid response: %v", err)
 	}
 	return v.challenge(), nil
 }
@@ -546,7 +546,7 @@ func responseOrder(res *http.Response) (*Order, error) {
 		Certificate    string
 	}
 	if err := json.NewDecoder(res.Body).Decode(&v); err != nil {
-		return nil, fmt.Errorf("autoacme: error reading order: %v", err)
+		return nil, fmt.Errorf("autocert: error reading order: %v", err)
 	}
 	o := &Order{
 		URI:         res.Header.Get("Location"),
@@ -630,10 +630,10 @@ func (c *Client) fetchCertRFC(ctx context.Context, url string, bundle bool) ([][
 	const max = maxCertChainSize + maxCertChainSize/33
 	b, err := io.ReadAll(io.LimitReader(res.Body, max+1))
 	if err != nil {
-		return nil, fmt.Errorf("autoacme: fetch cert response stream: %v", err)
+		return nil, fmt.Errorf("autocert: fetch cert response stream: %v", err)
 	}
 	if len(b) > max {
-		return nil, errors.New("autoacme: certificate chain is too big")
+		return nil, errors.New("autocert: certificate chain is too big")
 	}
 
 	// Decode PEM chain.
@@ -645,7 +645,7 @@ func (c *Client) fetchCertRFC(ctx context.Context, url string, bundle bool) ([][
 			break
 		}
 		if p.Type != "CERTIFICATE" {
-			return nil, fmt.Errorf("autoacme: invalid PEM cert type %q", p.Type)
+			return nil, fmt.Errorf("autocert: invalid PEM cert type %q", p.Type)
 		}
 
 		chain = append(chain, p.Bytes)
@@ -653,11 +653,11 @@ func (c *Client) fetchCertRFC(ctx context.Context, url string, bundle bool) ([][
 			return chain, nil
 		}
 		if len(chain) > maxChainLen {
-			return nil, errors.New("autoacme: certificate chain is too long")
+			return nil, errors.New("autocert: certificate chain is too long")
 		}
 	}
 	if len(chain) == 0 {
-		return nil, errors.New("autoacme: certificate chain is empty")
+		return nil, errors.New("autocert: certificate chain is empty")
 	}
 	return chain, nil
 }
@@ -778,7 +778,7 @@ func (c *Client) fetchNonce(ctx context.Context, url string) (string, error) {
 		if resp.StatusCode > 299 {
 			return "", responseError(resp)
 		}
-		return "", errors.New("autoacme: nonce not found")
+		return "", errors.New("autocert: nonce not found")
 	}
 	return nonce, nil
 }
@@ -823,7 +823,7 @@ func tlsChallengeCert(identifier string, opt []CertOption) (tls.Certificate, err
 		switch o := o.(type) {
 		case *certOptKey:
 			if key != nil {
-				return tls.Certificate{}, errors.New("autoacme: duplicate key option")
+				return tls.Certificate{}, errors.New("autocert: duplicate key option")
 			}
 			key = o.key
 		case *certOptTemplate:

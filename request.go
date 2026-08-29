@@ -8,6 +8,7 @@ import (
 
 	"github.com/malivvan/http"
 	"github.com/malivvan/server/fingerprint"
+	"github.com/malivvan/server/geoip"
 )
 
 // Request is the request handed to a Handler. It embeds the standard
@@ -24,6 +25,15 @@ type Request struct {
 	// Pattern is the routing pattern that matched the request path, set by
 	// the router while routing the request (e.g. "/users/{userID}/posts").
 	Pattern string
+
+	// Country, City and ASN hold the GeoIP lookup results for the request's
+	// remote address. Each is populated (possibly with an empty record when
+	// the database has no data for the address) when the server's GeoIP
+	// config enables the corresponding database, and is nil otherwise or
+	// when the lookup fails.
+	Country *geoip.Country
+	City    *geoip.City
+	ASN     *geoip.ASN
 
 	// pathValues holds the URL path values captured by the router,
 	// accessible via PathValue.

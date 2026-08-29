@@ -2,7 +2,7 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-package autoacme
+package autocert
 
 import (
 	"crypto"
@@ -122,7 +122,7 @@ func jwsEncodeJSON(claimset interface{}, key crypto.Signer, kid KeyID, nonce, ur
 // should not be base64-URL-encoded.
 func jwsWithMAC(key []byte, kid, url string, rawPayload []byte) (*jsonWebSignature, error) {
 	if len(key) == 0 {
-		return nil, errors.New("autoacme: cannot sign JWS with an empty MAC key")
+		return nil, errors.New("autocert: cannot sign JWS with an empty MAC key")
 	}
 	header := struct {
 		Algorithm string `json:"alg"`
