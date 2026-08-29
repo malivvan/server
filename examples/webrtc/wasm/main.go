@@ -79,7 +79,7 @@ func connect(_ js.Value, _ []js.Value) any {
 		logLine("already connected")
 		return nil
 	}
-	url := "ws://" + js.Global().Get("location").Get("host").String() + "/signalingserver"
+	url := "wss://" + js.Global().Get("location").Get("host").String() + "/signalingserver"
 	socket = js.Global().Get("WebSocket").New(url)
 	socket.Set("onopen", js.FuncOf(func(_ js.Value, _ []js.Value) any {
 		logLine("signaling: connected to " + url)

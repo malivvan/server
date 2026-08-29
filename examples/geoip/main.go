@@ -21,6 +21,7 @@ import (
 	"log"
 
 	"github.com/malivvan/server"
+	"github.com/malivvan/server/autocert"
 )
 
 func main() {
@@ -93,7 +94,20 @@ func main() {
 		w.Write(append(b, '\n'))
 	})
 
-	srv := server.NewServer(":8443")
+	srv := server.NewServer(":443")
+	////////////////////////////////////////////////////////////
+	acmeStore, err := autocert.NewFileStore("./certs")
+	if err != nil {
+		log.Fatalf("failed to create ACME file store: %v", err)
+	}
+	srv.ACME = &autocert.Manager{
+		Prompt:     autocert.AcceptTOS,
+		Store:      acmeStore,
+		Email:      "malivvan@gmail.com",
+		HostPolicy: autocert.HostWhitelist("srv.sovv.net"),
+	}
+	srv.TLS = srv.ACME.TLSConfig()
+	///////////////////////////////////////////////////////////
 	srv.Handler = r
 	srv.GeoIP = &server.GeoIPConfig{
 		Path:    *path,

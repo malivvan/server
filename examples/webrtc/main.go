@@ -14,7 +14,9 @@ package main
 
 import (
 	"context"
+	"embed"
 	"flag"
+	"io/fs"
 	"log"
 	"net"
 	"os"
@@ -22,13 +24,36 @@ import (
 	"syscall"
 	"time"
 
-	"path/filepath"
-
 	"github.com/malivvan/http"
 	"github.com/malivvan/quic"
 	"github.com/malivvan/server"
+	"github.com/malivvan/server/autocert"
 	"github.com/pion/turn/v5"
 )
+
+//go:embed wasm
+var _wasmFS embed.FS
+
+func wasmIndex() string {
+	f, err := _wasmFS.Open("wasm/index.html")
+	if err != nil {
+		log.Fatalf("failed to open wasm/index.html: %v", err)
+	}
+	defer f.Close()
+	data, err := fs.ReadFile(_wasmFS, "wasm/index.html")
+	if err != nil {
+		log.Fatalf("failed to read wasm/index.html: %v", err)
+	}
+	return string(data)
+}
+
+func wasmFS() http.FileSystem {
+	fsys, err := fs.Sub(_wasmFS, "wasm")
+	if err != nil {
+		log.Fatalf("failed to create wasm sub filesystem: %v", err)
+	}
+	return http.FS(fsys)
+}
 
 func main() {
 	addr := flag.String("addr", ":443", "TURN/STUN/QUIC/TLS address: one UDP and one TCP socket are multiplexed here")
@@ -56,24 +81,38 @@ func main() {
 	httpMux.Handle("/signalingserver", hub)
 	httpMux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/" {
-			http.ServeFile(w, r, filepath.Join(wasmDir(), "index.html"))
+			w.Write([]byte(wasmIndex()))
 			return
 		}
-		http.FileServer(http.Dir(wasmDir())).ServeHTTP(w, r)
+		http.FileServer(wasmFS()).ServeHTTP(w, r)
 	})
 
 	router := server.NewRouter()
 	router.Get("/signalingserver", hub.ServeServerHTTP)
 	router.Get("/", func(w server.ResponseWriter, r *server.Request) {
-		http.ServeFile(w, r.Request, filepath.Join(wasmDir(), "index.html"))
+		w.Write([]byte(wasmIndex()))
 	})
 	router.Get("/*", func(w server.ResponseWriter, r *server.Request) {
-		http.FileServer(http.Dir(wasmDir())).ServeHTTP(w, r.Request)
+		http.FileServer(wasmFS()).ServeHTTP(w, r.Request)
 	})
 
 	// One Server on :443 multiplexes QUIC, TURN and STUN on the UDP socket
 	// and TLS, TURN-TCP and STUN-TCP on the TCP socket.
 	srv := server.NewServer(*addr)
+	////////////////////////////////////////////////////////////
+	acmeStore, err := autocert.NewFileStore("./certs")
+	if err != nil {
+		log.Fatalf("failed to create ACME file store: %v", err)
+	}
+	srv.ACME = &autocert.Manager{
+		Prompt:     autocert.AcceptTOS,
+		Store:      acmeStore,
+		Email:      "malivvan@gmail.com",
+		HostPolicy: autocert.HostWhitelist("srv.sovv.net"),
+	}
+	srv.TLS = srv.ACME.TLSConfig()
+	///////////////////////////////////////////////////////////
+
 	srv.QUIC = &quic.Config{}
 	srv.TURN = &server.TURNConfig{
 		ServerConfig: turn.ServerConfig{
