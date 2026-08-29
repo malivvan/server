@@ -72,6 +72,24 @@ itself (`github.com/malivvan/server`, `github.com/malivvan/server/middleware`,
   curl -k https://localhost:8443/
   ```
 
+## GeoIP
+
+- `geoip` — automatic MaxMind GeoLite2 lookups via `server.Server.GeoIP`:
+  the Country, City and ASN databases are downloaded (tar.gz archives,
+  refreshed daily), opened and attached to each request; the handler prints
+  the connecting client's City, Country and ASN information as JSON. Needs
+  a MaxMind license key for downloads; without one, existing `.mmdb` files
+  in `-path` are used:
+
+  ```sh
+  go run ./examples/geoip -path ./geoip -license YOUR_LICENSE_KEY
+  curl -k https://localhost:8443/
+  ```
+
+  The loopback address has no GeoIP record, so local requests report empty
+  (`"has_data": false`) records; on a public host the response contains the
+  real data for each client IP.
+
 ## WebRTC / TURN / STUN
 
 - `webrtc` — a full-mesh WebRTC demo: TURN (RFC 5766) + STUN (RFC 5389)

@@ -3,6 +3,7 @@ package server
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -99,16 +100,20 @@ func (srv *Server) startGeoIP() {
 			cfg.interval = defaultGeoIPInterval
 		}
 		srv.geoipCfg = cfg
-		if err := srv.loadGeoIP(false); err != nil {
+		if err := srv.loadGeoIP(context.Background(), false); err != nil {
 			log.Error().Err(err).Msg("geoip: initial database load failed")
 		}
-		go srv.geoipRefreshLoop()
+		srv.geoipWG.Add(1)
+		go func() {
+			defer srv.geoipWG.Done()
+			srv.geoipRefreshLoop()
+		}()
 	})
 }
 
 // geoipRefreshLoop re-downloads and reloads the databases every Interval
 // until the server shuts down. Downloads only happen when a license key is
-// configured.
+// configured, and are canceled when the server shuts down.
 func (srv *Server) geoipRefreshLoop() {
 	ticker := time.NewTicker(srv.geoipCfg.interval)
 	defer ticker.Stop()
@@ -120,7 +125,11 @@ func (srv *Server) geoipRefreshLoop() {
 			if srv.geoipCfg.license == "" {
 				continue
 			}
-			if err := srv.loadGeoIP(true); err != nil {
+			// Cancel the download when the server shuts down mid-refresh.
+			ctx, cancel := context.WithCancel(srv.ctx)
+			err := srv.loadGeoIP(ctx, true)
+			cancel()
+			if err != nil {
 				log.Error().Err(err).Msg("geoip: database refresh failed")
 			}
 		}
@@ -132,7 +141,7 @@ func (srv *Server) geoipRefreshLoop() {
 // force is set) and opens it, atomically swapping the active readers.
 // Retired readers are kept open until Server.Shutdown so in-flight lookups
 // never race with an unmap.
-func (srv *Server) loadGeoIP(force bool) error {
+func (srv *Server) loadGeoIP(ctx context.Context, force bool) error {
 	if err := os.MkdirAll(srv.geoipCfg.path, 0700); err != nil {
 		return fmt.Errorf("geoip: create database directory: %w", err)
 	}
@@ -142,7 +151,7 @@ func (srv *Server) loadGeoIP(force bool) error {
 		errs    []error
 	)
 	if srv.geoipCfg.country {
-		r, err := srv.openGeoIP("GeoLite2-Country", force)
+		r, err := srv.openGeoIP(ctx, "GeoLite2-Country", force)
 		if err != nil {
 			errs = append(errs, err)
 		} else {
@@ -150,7 +159,7 @@ func (srv *Server) loadGeoIP(force bool) error {
 		}
 	}
 	if srv.geoipCfg.city {
-		r, err := srv.openGeoIP("GeoLite2-City", force)
+		r, err := srv.openGeoIP(ctx, "GeoLite2-City", force)
 		if err != nil {
 			errs = append(errs, err)
 		} else {
@@ -158,7 +167,7 @@ func (srv *Server) loadGeoIP(force bool) error {
 		}
 	}
 	if srv.geoipCfg.asn {
-		r, err := srv.openGeoIP("GeoLite2-ASN", force)
+		r, err := srv.openGeoIP(ctx, "GeoLite2-ASN", force)
 		if err != nil {
 			errs = append(errs, err)
 		} else {
@@ -211,20 +220,20 @@ func geoIPReaderSlice(r geoIPReaders) []*geoip.Reader {
 // openGeoIP returns a reader for the given GeoLite2 edition, downloading the
 // database file first when it is missing or force is set (downloads require
 // a configured license key).
-func (srv *Server) openGeoIP(edition string, force bool) (*geoip.Reader, error) {
+func (srv *Server) openGeoIP(ctx context.Context, edition string, force bool) (*geoip.Reader, error) {
 	file := filepath.Join(srv.geoipCfg.path, edition+".mmdb")
 	if _, err := os.Stat(file); err != nil {
 		if srv.geoipCfg.license == "" {
 			return nil, fmt.Errorf("geoip: %s: database file %s not found (no license key configured for download)", edition, file)
 		}
-		if err := srv.downloadGeoIP(file, edition); err != nil {
+		if err := srv.downloadGeoIP(ctx, file, edition); err != nil {
 			return nil, fmt.Errorf("geoip: download %s: %w", edition, err)
 		}
 	} else if force {
 		if srv.geoipCfg.license == "" {
 			return nil, fmt.Errorf("geoip: %s: refresh requires a license key", edition)
 		}
-		if err := srv.downloadGeoIP(file, edition); err != nil {
+		if err := srv.downloadGeoIP(ctx, file, edition); err != nil {
 			return nil, fmt.Errorf("geoip: download %s: %w", edition, err)
 		}
 	}
@@ -237,10 +246,14 @@ func (srv *Server) openGeoIP(edition string, force bool) (*geoip.Reader, error) 
 
 // downloadGeoIP downloads the tar.gz archive for edition from MaxMind and
 // writes the extracted .mmdb file to file.
-func (srv *Server) downloadGeoIP(file, edition string) error {
+func (srv *Server) downloadGeoIP(ctx context.Context, file, edition string) error {
 	url := maxmindDownloadURL + "?edition_id=" + edition + "&suffix=tar.gz&license_key=" + srv.geoipCfg.license
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return err
+	}
 	client := &http.Client{Timeout: 5 * time.Minute}
-	resp, err := client.Get(url)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
@@ -330,9 +343,10 @@ func (srv *Server) attachGeoIP(r *Request, remoteAddr string) {
 	}
 }
 
-// closeGeoIP closes the active and retired GeoIP readers. It must only be
-// called once all in-flight requests have finished.
+// closeGeoIP stops the refresh loop and closes the active and retired GeoIP
+// readers. It must only be called once all in-flight requests have finished.
 func (srv *Server) closeGeoIP() {
+	srv.geoipWG.Wait()
 	srv.geoipMu.Lock()
 	readers := geoIPReaderSlice(srv.geoipReader)
 	readers = append(readers, srv.geoipClosed...)

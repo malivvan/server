@@ -288,4 +288,13 @@ func TestGeoIPRefresh(t *testing.T) {
 	if got := downloads.Load(); got < 3 {
 		t.Errorf("downloads = %d; want >= 3 (initial + refreshes)", got)
 	}
+
+	// Shut down and wait for the refresh loop to stop (and its in-flight
+	// download to be canceled) before the temp directory is cleaned up.
+	srv.Close()
+	base := downloads.Load()
+	deadline = time.Now().Add(2 * time.Second)
+	for downloads.Load() != base && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
 }

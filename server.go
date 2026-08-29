@@ -109,6 +109,7 @@ type Server struct {
 	geoipMu     sync.RWMutex
 	geoipReader geoIPReaders
 	geoipClosed []*geoip.Reader // retired readers, closed at shutdown
+	geoipWG     sync.WaitGroup  // refresh loop, waited on at shutdown
 
 	// internal state
 	mu          sync.Mutex
